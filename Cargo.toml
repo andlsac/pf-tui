@@ -1,0 +1,18 @@
+[package]
+name = "pf-tui"
+version = "0.3.2"
+edition = "2021"
+description = "TUI em Rust para administrar o PF do macOS: blocklist persistente, conexões por app (estilo Wiretap), DNS forward/reverso, estados e regras do pfctl"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+crossterm = "0.28"
+ratatui = "0.29"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+
+[profile.release]
+opt-level = 2
+lto = true
