@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.3.3] — Boot persistence: firewall fully armed at startup
+
+### Added
+- **Boot daemon (LaunchDaemon)**: `--install` now also installs
+  `/Library/LaunchDaemons/br.pftui.boot.plist`, which runs `pf-tui --boot` as
+  root every time the Mac starts. Fixes the two macOS gaps that made blocks
+  disappear after reboot:
+  1. the enabled state of PF (`pfctl -e`) does not survive a reboot;
+  2. the `<pfpanel_block>` table starts empty — the anchor loads the *rules*,
+     but nothing imported the saved addresses.
+  The daemon fixes both: enables PF **and** bulk-imports the whole blocklist
+  (FireHOL included) plus the whitelist, before any TUI is opened. Report log:
+  `/var/log/pf-tui-boot.log`. Users no longer need a custom `pfctl -E` script.
+- **`I` key on the Dashboard**: installs (or repairs) the boot daemon with one
+  keypress, with a confirmation dialog explaining exactly what will be written;
+  non-root runs get a clear explanation instead of a silent failure.
+- **`--boot` CLI flag**: headless boot routine — `pfctl -f /etc/pf.conf`,
+  `pfctl -e`, bulk table import (`pfctl -T add -f`, one process for thousands
+  of addresses). Never fails the boot; everything is logged.
+- **Dashboard "Boot" line**: shows the persistence state at a glance —
+  `automático (daemon)` / `PARCIAL — aperte 'I'` / `ausente — aperte 'I'` —
+  with a plain-language explanation of each state.
+- **Auto-apply on startup**: opening the TUI as root with pending entries
+  (more saved than active) applies them immediately — no more pressing `P`
+  after every boot.
+- New help section "PERSISTÊNCIA NO BOOT" (F1), Dashboard glossary entry
+  (F2) and a "PERSISTÊNCIA" group in the quick guide.
+
+### Changed
+- `--uninstall` also removes the boot daemon (blocklist file is kept).
+
 ## [0.3.2] — WHOIS-style IP report
 
 ### Added
