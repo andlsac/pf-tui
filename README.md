@@ -14,6 +14,10 @@ filters, context-aware help and confirmation dialogs before anything destructive
 - **Persistent blocklist** stored in the PF table `<pfpanel_block>` via `pfctl`,
   with per-entry origin (manual, domain, app), date and **live status**
   (active in table / pending).
+- **Boot persistence**: a LaunchDaemon installed by `--install` (or the `I` key)
+  enables the firewall and applies the **entire blocklist automatically when
+  the Mac starts** — blocks survive reboots with no manual steps and no
+  external scripts.
 - **Anchor installer** (`pf-tui --install`) that creates
   `/etc/pf.anchors/pf.panel`, wires it into `/etc/pf.conf` (with backup) and
   reloads PF — your blocks survive reboots.
@@ -100,13 +104,41 @@ The installer:
 3. Inserts `load anchor "pf.panel" from "/etc/pf.anchors/pf.panel"` **before**
    the `com.apple` anchor (so the `quick` rules win);
 4. Runs `pfctl -f /etc/pf.conf` and `pfctl -e`;
-5. Imports the addresses saved in `/etc/pf.panel/blocklist.json` into the table.
+5. Imports the addresses saved in `/etc/pf.panel/blocklist.json` into the table;
+6. Installs the **boot daemon** (LaunchDaemon, see below) so everything above
+   is re-applied automatically at every startup.
 
 Migration: if you previously installed the old anchor (no whitelist), running
 v0.3.1+ with `sudo` upgrades the anchor automatically (validated with
 `pfctl -n` before reloading).
 
 Uninstall (keeps your blocklist file): `sudo pf-tui --uninstall`.
+
+## Boot persistence (blocks that survive a reboot)
+
+By default, macOS forgets two things every time it starts:
+
+1. PF comes back **disabled** — the enabled state (`pfctl -e`) is not saved;
+2. the `<pfpanel_block>` table comes back **empty** — the anchor loads the
+   *rules*, but nothing re-imports the saved addresses.
+
+pf-tui fixes this with a boot daemon. `pf-tui --install` (or the `I` key on
+the Dashboard) writes `/Library/LaunchDaemons/br.pftui.boot.plist`, which runs
+`sudo pf-tui --boot` as root at every startup:
+
+```bash
+sudo pf-tui --boot    # run manually: enable PF + bulk-import blocklist + whitelist
+```
+
+The `--boot` routine loads the rules, enables PF and imports the **whole
+blocklist in one shot** (`pfctl -T add -f` — a single process handles
+thousands of addresses, FireHOL included). A report of every boot is appended
+to `/var/log/pf-tui-boot.log`. If you had your own boot script with `pfctl -E`,
+the daemon replaces it — you can remove the script.
+
+The Dashboard shows the persistence state in the **Boot** line:
+`automático (daemon)` (green), `PARCIAL — aperte 'I'` (yellow, rules persist
+but PF/table don't arm at boot) or `ausente — aperte 'I'` (red).
 
 ## Usage
 
@@ -125,6 +157,7 @@ pf-tui --store path.json    # demo/no-root mode: edits the blocklist without app
 | `m` | **jump to the Logs tab** from anywhere |
 | `v` | **speed up auto-refresh**: 5s → 2s → 1s → 5s (Dashboard, Apps and Logs) |
 | `r` | refresh everything (PF, states, rules, apps) |
+| `I` (Dashboard) | **install the boot daemon**: PF + blocklist automatic at startup |
 | `q` (or `Ctrl+C`) | quit |
 
 ### Tab 1 — Dashboard
@@ -135,8 +168,9 @@ PF status (`pfctl -s info`), counters, whitelist exceptions and active states
 started talking on the network) and the **"Top apps" bar chart** (apps with the
 most connections recorded in the history). Keys: `e` toggles the firewall,
 `f` flushes the block table, **`S` creates a snapshot** (full backup),
-**`R` restores the latest snapshot**, `n` toggles macOS notifications,
-`m` jumps to Logs, `v` speeds up sampling, `j/k` navigates states.
+**`R` restores the latest snapshot**, **`I` installs the boot daemon**
+(persistence), `n` toggles macOS notifications, `m` jumps to Logs,
+`v` speeds up sampling, `j/k` navigates states.
 
 ### Tab 2 — Blocklist
 
@@ -301,9 +335,9 @@ explanation of how the two tools divide the work.
 
 | Symptom | What to check |
 |---|---|
-| A key "does nothing" | The header shows the running version (`pf-tui v0.3.2`). Make sure the binary you launched is the freshly built one. |
+| A key "does nothing" | The header shows the running version (`pf-tui v0.3.3`). Make sure the binary you launched is the freshly built one. |
 | Permission errors everywhere | Run with `sudo` — `pfctl` requires root. |
-| Blocks vanish after reboot | The anchor is not installed: `sudo pf-tui --install`. |
+| Blocks vanish after reboot | Run `sudo pf-tui --install` once (installs the boot daemon) or press `I` on the Dashboard; check `/var/log/pf-tui-boot.log`. |
 | Country column shows `—` | Run `./update-geoip.sh` once, then press `g` in the Apps tab. |
 | Apps tab is empty | `lsof` found no remote connections; try generating traffic and press `r`. |
 | Logs tab empty | Requires sudo, PF enabled and at least one logged block event. |
@@ -312,6 +346,9 @@ explanation of how the two tools divide the work.
 
 All changes are documented in [CHANGELOG.md](CHANGELOG.md). Summary:
 
+- **v0.3.3** — boot persistence: LaunchDaemon + `pf-tui --boot` enable the
+  firewall and apply the whole blocklist automatically at every startup;
+  Dashboard "Boot" line + `I` key to install/repair; auto-apply on TUI start.
 - **v0.3.2** — WHOIS-style IP report (`w`): DNS + registry owner + abuse
   contact + local context in one scrollable popup; all info popups scrollable.
 - **v0.3.1** — redesigned, airier layout; traffic sparkline + top-apps chart;
@@ -343,6 +380,7 @@ src/
   history.rs   JSONL history, known.json (alerts), CSV export, config
   profiles.rs  blocklist profiles (profiles.json)
   backup.rs    full snapshot/restore (S/R on the Dashboard)
+  boot.rs      boot persistence: LaunchDaemon + --boot (enable PF + bulk import)
   lulu.rs      LuLu detection and file reading
   install.rs   anchor v2 + pf.conf + import + automatic migration
   util.rs      helpers (run commands, validate IP/CIDR)
