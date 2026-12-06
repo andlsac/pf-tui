@@ -24,6 +24,13 @@ filtro e confirmação para operações destrutivas.
   por processo via `lsof`, com IP de destino, nome do serviço, estado,
   DNS reverso, **país** (geolocalização offline) e avaliação de segurança.
   Bloqueia um IP (`b`), um app inteiro (`B`) ou tudo *exceto* um domínio (`W`);
+- **Mapa de conexões** (`M` na aba Apps): árvore estilo Little Snitch —
+  **App › domínio › IP** — que abre **toda fechada** (uma linha-resumo por
+  app; `Enter` abre) com barras de atividade, status por IP (`✕ bloqueado`
+  / `✓ permitido`), marcador de conexão ao vivo (●), alternância
+  permitir/bloquear (`x`) e **busca `/` em tempo real**. Junta o snapshot ao
+  vivo com o histórico persistente: "o que esse app acessou" sobrevive a
+  conexões fechadas e a reinícios;
 - **Corte instantâneo**: `k` derruba as conexões *estabelecidas* do IP
   selecionado agora mesmo (`pfctl -k`) — regras do PF só impedem sessões
   *novas*;
@@ -105,8 +112,11 @@ O instalador:
    alteração no `/etc/pf.conf` — se o pfctl rejeitar, nada mais é modificado;
 2. Faz backup de `/etc/pf.conf` em `/etc/pf.conf.pf-tui.bak` (só se não
    existir);
-3. Insere `load anchor "pf.panel" from "/etc/pf.anchors/pf.panel"` **antes**
-   do anchor `com.apple` (para os `quick` vencerem);
+3. Insere `load anchor "pf.panel" from "/etc/pf.anchors/pf.panel"` **e**
+   a chamada `anchor "pf.panel"` antes do anchor `com.apple` (para os `quick`
+   vencerem); as duas linhas são validadas com `pfctl -n -f` antes de tocar
+   no `pf.conf` real. Sem a linha de *chamada*, as regras são carregadas mas
+   NUNCA avaliadas — corrigido na v0.4.2;
 4. Roda `pfctl -f /etc/pf.conf` e `pfctl -e`;
 5. Importa os endereços salvos em `/etc/pf.panel/blocklist.json` para a tabela;
 6. Instala o **daemon de boot** (LaunchDaemon, veja abaixo) para que tudo
@@ -200,7 +210,11 @@ país). Recursos extras:
 Conexões remotas por processo, com atualização automática (`v` muda o
 intervalo: 5s/2s/1s). Colunas: App, PID, **País** (offline), Destino remoto,
 **Serviço** (443=https, 53=dns, 5353=mdns…), Estado, **Nome (PTR)**,
-Avaliação, W (marca exceção). Teclas:
+Avaliação, W (marca exceção). A coluna **Avaliação mostra primeiro o que VOCÊ
+decidiu**: depois de apertar `b`, a linha vira **"bloqueado" em vermelho** (e o
+título conta quantas há); "pendente" = salvo sem aplicar; "exceção" =
+whitelist. CIDR conta: `8.8.8.0/24` na lista já marca a conexão para `8.8.8.8`.
+O resto é heurística de porta (normal/atenção). Teclas:
 
 - `b` bloqueia o IP do destino selecionado (origem: `app:NomeDoApp`);
 - `B` bloqueia **todos** os IPs de destino do app (ignora LAN);
@@ -210,13 +224,68 @@ Avaliação, W (marca exceção). Teclas:
 - **`k` derruba as conexões ATIVAS** com o IP selecionado (`pfctl -k`): o PF
   bloqueia sessões **novas**; o `k` mata as que já estavam abertas (os dois
   sentidos). Combine `b` + `k` para um bloqueio imediato e completo;
-- `d` descobre o **nome/domínio do IP** (consulta PTR em segundo plano e abre
-  um popup; "sem registro reverso" é explicado, não é erro);
+- **`p` PAUSA o ao vivo** — a lista congela (nada se atualiza nem reordena)
+  enquanto você seleciona a linha pra agir; `p` de novo retoma;
+- **`d`/`Enter` abre o PAINEL do IP com diálogo de comando**: todas as
+  informações (PTR, país, serviço, situação de bloqueio) e embaixo uma barra
+  onde você DIGITA a ação e Enter executa — sem decorar tecla:
+  `bloquear` · `desbloquear` (só tira da tabela) · `remover` (apaga da
+  blocklist E desbloqueia) · `exceção` (nunca mais bloqueado). Acento é
+  opcional e prefixo basta (`des` + Enter já desbloqueia);
 - **`w` abre o LAUDO WHOIS do IP** (igual ao da aba DNS, já com o IP da
   conexão selecionada);
-- `Enter` detalhes completos (PID, serviço, país, estado, avaliação, PTR);
 - `g` recarrega a base de países; navegação: `j`/`↓` baixo, `↑`/`h` cima
   (`k` agora é derrubar conexão).
+
+**Mapa de conexões (`M`)** — aperte `M` e a lista vira uma árvore que abre
+**toda FECHADA**: cada app é uma linha-resumo; `Enter` abre.
+
+```text
+▸ Safari        14 ██████████████  14 conexões · 5 destino(s) · 3 ao vivo · US,BR,DE · /Applications/Safari.app/…/Safari
+▸ mDNSResponder  6 ██████          6 conexões · 2 destino(s) · 6 ao vivo
+▸ Droppy         2 ████            2 conexões · 1 destino(s)
+```
+
+`Enter` num app revela os destinos (agrupados pelo domínio registrável do DNS
+reverso), e `Enter` num domínio revela os IPs individuais. Cada linha de IP
+mostra tudo de uma vez — **IP + nome resolvido (PTR) + porta/serviço + país +
+última vez**, com ● *ao vivo* quando o app está falando com ele agora:
+
+```text
+▾ Safari        14 …
+  ▾ apple.com    9 ██████  9 conexões · 2 IP(s)
+      17.253.144.10 (time.apple.com)  6 ████  :443 (https) · última 10:00 · US · ao vivo
+      17.57.144.10    3 ███   :123 (ntp) · última 09:41 · US
+```
+
+**Busca: `/`** filtra a árvore inteira em tempo real enquanto você digita — por
+nome do app, IP, domínio, código de país ou serviço. Durante a busca a árvore
+abre inteira e o nó App pai de cada resultado é mantido ("12 de 47 linhas" no
+título); `Enter` fixa o filtro, `Esc` limpa e fecha a busca. `A` expande tudo,
+`a` recolhe de volta a uma linha por app, `←`/`→` recolhem/abrem o nó
+selecionado. `B` e `W` continuam enxergando todos os IPs do app mesmo fechado.
+
+A árvore junta o snapshot **ao vivo** (● *ao vivo*) com o **histórico
+persistente** (`history.jsonl`) — continua crescendo mesmo para conexões que
+já fecharam. Cada linha de IP mostra a decisão tomada: **✕ bloqueado** (a
+entrada na tabela — CIDR conta), **✓ permitido** ou neutro; o título do mapa
+conta quantos estão bloqueados. Numa linha de IP:
+
+- `b`/`B`/`W`/`k`/`d`/`w` funcionam igual na lista (`B`/`W` enxergam todos
+  os IPs do app mesmo com a árvore fechada);
+- **`u` desbloqueia** o IP (tira SÓ da tabela do PF; continua salvo na
+  blocklist — `D` apaga de vez);
+- **`D` remove de vez**: sai da blocklist E da tabela (o "desfazer" completo
+  de um `b`);
+- **`Enter`/`d` abre o painel do IP com o diálogo de comando** — digite
+  `bloquear`/`desbloquear`/`remover`/`exceção` e Enter executa;
+- `x` alterna **permitir (whitelist) ↔ desbloquear** como nos interruptores
+  do Little Snitch;
+- **`p` pausa o ao vivo** (a árvore congela pra você selecionar com calma).
+
+Limites honestos: os contadores contam *conexões observadas*, não
+pacotes/bytes; e o agrupamento por domínio depende de DNS reverso — IP sem
+registro PTR cai em "(sem nome)".
 
 **Geolocalização (coluna País)** — totalmente offline. Execute uma vez:
 
@@ -344,7 +413,7 @@ explicação da integração.
 
 | Sintoma | O que verificar |
 |---|---|
-| Uma tecla "não faz nada" | O header mostra a versão rodando (`pf-tui v0.3.3`). Confirme que o binário executado é o recém-compilado. |
+| Uma tecla "não faz nada" | O header mostra a versão rodando (`pf-tui v0.4.3`). Confirme que o binário executado é o recém-compilado. |
 | Erros de permissão em tudo | Rode com `sudo` — o pfctl exige root. |
 | Bloqueios somem após reiniciar | Rode `sudo pf-tui --install` uma vez (instala o daemon de boot) ou aperte `I` no Dashboard; confira `/var/log/pf-tui-boot.log`. |
 | Coluna País mostra `—` | Rode `./update-geoip.sh` uma vez e aperte `g` na aba Apps. |
@@ -355,6 +424,16 @@ explicação da integração.
 
 Todas as mudanças estão no [CHANGELOG.md](CHANGELOG.md). Resumo:
 
+- **v0.4.1** — revisão do mapa: a árvore agora abre **toda fechada** (uma
+  linha-resumo por app — conexões, destinos, ao vivo, países e caminho do
+  executável; `Enter` abre), **busca `/`** filtra a árvore em tempo real por
+  app/IP/domínio/país/serviço, e cada linha de IP mostra tudo: IP + nome
+  resolvido + porta/serviço + país + última vez. O popup de detalhes
+  (`Enter` na lista) agora mostra o **caminho do executável**.
+- **v0.4.0** — mapa de conexões (`M` na aba Apps): árvore estilo Little
+  Snitch App › domínio › IP com barras de atividade, alternância
+  permitir/bloquear por IP e marcador ao vivo, juntando o snapshot vivo com o
+  histórico persistente.
 - **v0.3.3** — persistência no boot: LaunchDaemon + `pf-tui --boot` ativam o
   firewall e aplicam a blocklist inteira automaticamente a cada inicialização;
   linha "Boot" no Dashboard + tecla `I` para instalar/reparar; auto-aplicar

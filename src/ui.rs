@@ -2,13 +2,14 @@
 use crate::app::{self, App, ConfirmAction, InputKind, Popup, Tab};
 use crate::apps;
 use crate::boot;
+use crate::map::{Kind, MapStatus, BAR_MAX};
 use crate::util;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{
-    BarChart, Block, Borders, Cell, Clear, Padding, Paragraph, Row, Sparkline, Table, TableState,
-    Tabs, Wrap,
+    BarChart, Block, Borders, Cell, Clear, List, ListItem, ListState, Padding, Paragraph, Row,
+    Sparkline, Table, TableState, Tabs, Wrap,
 };
 use ratatui::Frame;
 
@@ -104,7 +105,7 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     let anchor_span = Span::styled(
         format!(
             "Anchor: {}",
-            if app.anchor_installed { "instalado" } else { "não instalado" }
+            if app.anchor_installed { "ativo nas regras" } else { "não instalado" }
         ),
         Style::default().fg(if app.anchor_installed { Color::Cyan } else { Color::Yellow }),
     );
@@ -160,7 +161,7 @@ fn help_for(tab: Tab) -> &'static str {
     match tab {
         Tab::Dashboard => "1-7/Tab: abas · m: logs · v: velocidade · e: PF on/off · f: esvaziar · S: snapshot · R: restaurar · I: persistência no boot · n: notificações · j/k: estados · ?: help",
         Tab::Blocklist => "/: filtrar · a: adicionar · d: remover · p/P: aplicar · u: desbloquear · D: re-resolver · o: perfis · U: atualizar lista · x: exceções · Enter: detalhes · m: logs · ?: help",
-        Tab::Apps => "j/↓: baixo · ↑/h: cima · b: bloquear IP · B: app todo · W: app MENOS este IP · k: derrubar conexão · d: nome · w: laudo whois do IP · m: logs · v: velocidade · Enter: detalhes",
+        Tab::Apps => "j/↓: baixo · ↑/h: cima · M: mapa (árvore fechada por app · Enter abre · / busca · A expande tudo) · b: bloquear IP · B: app todo · W: app MENOS este IP · k: derrubar conexão · d: nome · w: laudo whois do IP · Enter: detalhes",
         Tab::Dns => "digite domínio/IP + Enter: resolve · w: laudo whois completo (dono, país, abuso) · b: bloquear IP · L: teste de vazamento DNS · Esc: limpa · F1: help",
         Tab::Logs => "j/k ou PgUp/PgDn: rolar pflog · E: exportar histórico CSV · l: religar stream · v: velocidade · r: atualizar · ?: help · q: sair",
         Tab::Rules => "j/k ou ↑/↓: rolar · PgUp/PgDn: rápido · r: atualizar · m: logs · ?: help · q: sair",
@@ -233,9 +234,9 @@ fn draw_dashboard(f: &mut Frame, app: &mut App, area: Rect) {
             ));
             lines.push(kv_desc(
                 "Anchor",
-                if app.anchor_installed { "instalado" } else { "não instalado" },
+                if app.anchor_installed { "ativo nas regras" } else { "não instalado" },
                 if app.anchor_installed { Color::Green } else { Color::Yellow },
-                "garante bloqueios após reboot (--install)",
+                "pf.conf chama o anchor (pfctl -sr confirma)",
             ));
             let (boot_txt, boot_color, boot_desc) = if app.persist.daemon {
                 (
@@ -498,6 +499,11 @@ fn draw_blocklist(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_apps(f: &mut Frame, app: &mut App, area: Rect) {
+    // vista alternativa: mapa de conexões (App › domínio › IP, estilo LS)
+    if app.apps_map {
+        draw_map(f, app, area);
+        return;
+    }
     if let Some(err) = &app.apps_err {
         f.render_widget(
             Paragraph::new(vec![
@@ -515,6 +521,16 @@ fn draw_apps(f: &mut Frame, app: &mut App, area: Rect) {
     }
     let flat = app.flat_apps();
     let total = flat.len();
+    // conexões bloqueadas AGORA — sobe para o título: apertou 'b', o painel
+    // denuncia na hora, mesmo sem achar a linha no meio da lista
+    let blocked_n = flat
+        .iter()
+        .filter(|c| {
+            util::ip_from_endpoint(&c.remote)
+                .map(|ip| app.ip_blocked(&ip))
+                .unwrap_or(false)
+        })
+        .count();
     let rows: Vec<Row> = flat
         .iter()
         .enumerate()
@@ -527,14 +543,26 @@ fn draw_apps(f: &mut Frame, app: &mut App, area: Rect) {
             };
             let st_color = if c.state.contains("ESTABLISHED") { Color::Green } else { GRAY };
             let rating = apps::classify(&c.app, &c.remote);
-            let (label, r_color) = match rating {
-                apps::Rating::System => ("sistema", Color::Cyan),
-                apps::Rating::Local => ("local", GRAY),
-                apps::Rating::Normal => ("normal", Color::Green),
-                apps::Rating::Attention => ("atenção", Color::Yellow),
-            };
-            // país (geolocalização offline)
             let ip = util::ip_from_endpoint(&c.remote).unwrap_or_default();
+            // a situação nas decisões do usuário TEM PRIORIDADE sobre a
+            // heurística de porta: apertou 'b'? A linha para de dizer
+            // "normal" e diz a verdade — "bloqueado" (IP em vermelho).
+            let state = if ip.is_empty() { app::IpState::Neutral } else { app.ip_state(&ip) };
+            let (label, r_color) = match state {
+                app::IpState::Blocked => (state.label(), Color::Red),
+                app::IpState::Pending => (state.label(), Color::Yellow),
+                app::IpState::Exception => (state.label(), Color::Magenta),
+                app::IpState::Neutral => match rating {
+                    apps::Rating::System => ("sistema", Color::Cyan),
+                    apps::Rating::Local => ("local", GRAY),
+                    apps::Rating::Normal => ("normal", Color::Green),
+                    apps::Rating::Attention => ("atenção", Color::Yellow),
+                },
+            };
+            let mut aval_style = Style::default().fg(r_color);
+            if state == app::IpState::Blocked {
+                aval_style = aval_style.add_modifier(Modifier::BOLD);
+            }
             let cc = app.country_of(&ip);
             let country_cell = if cc.is_empty() {
                 Span::styled("—", Style::default().fg(GRAY))
@@ -556,20 +584,26 @@ fn draw_apps(f: &mut Frame, app: &mut App, area: Rect) {
                 Some(None) => Span::styled("sem PTR", Style::default().fg(GRAY)),
                 None => Span::styled("...", Style::default().fg(GRAY)),
             };
-            let exc_cell = if ip.is_empty() || !app.exceptions.contains(&ip) {
-                Span::styled("", Style::default())
+            // o destino bloqueado fica vermelho — o olho acha a linha sozinho
+            let remote_style = if state == app::IpState::Blocked {
+                Style::default().fg(Color::Red)
             } else {
+                Style::default()
+            };
+            let exc_cell = if state == app::IpState::Exception {
                 Span::styled("W", Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD))
+            } else {
+                Span::styled("", Style::default())
             };
             Row::new(vec![
                 Cell::from(Span::styled(name_cell, Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))),
                 Cell::from(pid_cell),
                 Cell::from(country_cell),
-                Cell::from(c.remote.clone()),
+                Cell::from(Span::styled(c.remote.clone(), remote_style)),
                 Cell::from(svc_cell),
                 Cell::from(Span::styled(c.state.clone(), Style::default().fg(st_color))),
                 Cell::from(ptr_cell),
-                Cell::from(Span::styled(label.to_string(), Style::default().fg(r_color))),
+                Cell::from(Span::styled(label.to_string(), aval_style)),
                 Cell::from(exc_cell),
             ])
             .style(if i == app.selected { sel_style() } else { Style::default() })
@@ -598,10 +632,19 @@ fn draw_apps(f: &mut Frame, app: &mut App, area: Rect) {
     )
     .block(
         Block::default().borders(Borders::ALL).title(format!(
-            "Apps — {} proc · {} conex · auto {}s ('v' muda) · b/B/W: bloquear · k: derrubar · d: nome",
+            "Apps — {} proc · {} conex{} · {} · b/B/W: bloquear · k: derrubar · d: painel do IP",
             app.apps.len(),
             total,
-            app.refresh_secs
+            if blocked_n > 0 {
+                format!(" · {blocked_n} bloqueada(s) (linha vermelha)")
+            } else {
+                String::new()
+            },
+            if app.apps_paused {
+                format!("auto {}s · PAUSADO ('p' retoma)", app.refresh_secs)
+            } else {
+                format!("auto {}s ('v' muda · 'p' pausa)", app.refresh_secs)
+            },
         )),
     )
     .row_highlight_style(sel_style())
@@ -609,6 +652,147 @@ fn draw_apps(f: &mut Frame, app: &mut App, area: Rect) {
 
     let mut st = TableState::default().with_selected(Some(app.selected));
     f.render_stateful_widget(table, area, &mut st);
+}
+
+/// Mapa de conexões (aba Apps, tecla 'M'): árvore App › domínio › IP com
+/// barras de atividade, status por IP (✕ bloqueado · ✓ permitido) e ● para
+/// conexão ativa agora. A árvore vem toda FECHADA (uma linha-resumo por app);
+/// Enter abre o app. '/' abre a busca, que filtra em tempo real.
+fn draw_map(f: &mut Frame, app: &App, area: Rect) {
+    let buscando = app.map_filtering || !app.map_search.is_empty();
+    let filtro = app.map_search.trim();
+
+    if app.map_rows.is_empty() {
+        let msg = if buscando && !filtro.is_empty() {
+            format!("nada encontrado para \"{filtro}\" — Esc limpa a busca")
+        } else {
+            "mapa vazio — conforme os apps falarem com a internet, a árvore\n     cresce sozinha (histórico salvo em history.jsonl, sobrevive a reinícios).\n\n     'M' volta para a lista de conexões ao vivo.".to_string()
+        };
+        let lines: Vec<Line> = msg
+            .lines()
+            .map(|l| Line::from(Span::styled(l.to_string(), Style::default().fg(GRAY))))
+            .collect();
+        f.render_widget(
+            Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title("Mapa de conexões")),
+            area,
+        );
+        return;
+    }
+    let sel = app.map_sel.min(app.map_rows.len().saturating_sub(1));
+    let items: Vec<ListItem> = app
+        .map_rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let selected = i == sel;
+            let indent = "   ".repeat(r.depth);
+            let glyph = match (r.kind, r.collapsed) {
+                (Kind::Ip, _) => "  ",
+                (_, true) => "\u{25b8} ",
+                (_, false) => "\u{25be} ",
+            };
+            // nome principal + estilo por nível
+            let (label_style, bar_color) = match r.kind {
+                Kind::App => (
+                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                    Color::Cyan,
+                ),
+                Kind::Domain => (Style::default().fg(Color::Blue), Color::Blue),
+                Kind::Ip => (Style::default(), GRAY),
+            };
+            // barra de atividade proporcional às conexões observadas
+            let mut bar = String::new();
+            for _ in 0..r.bar {
+                bar.push('\u{2588}');
+            }
+            if r.bar < BAR_MAX && r.bar > 0 {
+                for _ in r.bar..BAR_MAX {
+                    bar.push(' ');
+                }
+            }
+            let mut spans = vec![
+                Span::styled(format!("{indent}{glyph}"), Style::default().fg(GRAY)),
+                Span::styled(r.label.clone(), label_style),
+                Span::styled(" ".to_string(), Style::default()),
+                Span::styled(format!("{:─>2}", r.bar), Style::default().fg(GRAY)),
+                Span::styled(" ".to_string(), Style::default()),
+                Span::styled(bar, Style::default().fg(bar_color)),
+                Span::styled("  ".to_string(), Style::default()),
+                Span::styled(r.meta.clone(), Style::default().fg(GRAY)),
+            ];
+            if r.live {
+                spans.push(Span::styled(" \u{25cf} ao vivo", Style::default().fg(Color::Green)));
+            }
+            if r.kind == Kind::Ip {
+                let (icon, color) = match r.status {
+                    MapStatus::Blocked => (" \u{2715} bloqueado", Color::Red),
+                    MapStatus::Allowed => (" \u{2713} permitido", Color::Green),
+                    MapStatus::Neutral => (" \u{00b7} neutro", GRAY),
+                };
+                spans.push(Span::styled(icon.to_string(), Style::default().fg(color)));
+            }
+            let line = Line::from(spans);
+            if selected {
+                ListItem::new(line).style(sel_style())
+            } else {
+                ListItem::new(line)
+            }
+        })
+        .collect();
+    let apps_n = app.map_rows.iter().filter(|r| r.kind == Kind::App).count();
+    let live_n = app.map_rows.iter().filter(|r| r.live).count();
+    let blocked_n = app.map_rows.iter().filter(|r| r.status == MapStatus::Blocked).count();
+    let titulo = if app.map_filtering {
+        format!(
+            "Mapa — busca \"{}\"▌ · {} de {} linhas · Enter fixa o filtro · Esc limpa",
+            app.map_search,
+            app.map_rows.len(),
+            app.map_total
+        )
+    } else if !app.map_search.is_empty() {
+        format!(
+            "Mapa — filtro \"{}\" ({}/{}) · '/' edita · Esc limpa",
+            app.map_search,
+            app.map_rows.len(),
+            app.map_total
+        )
+    } else {
+        format!(
+            "Mapa — {apps_n} app(s) · {live_n} ao vivo · {blocked_n} bloqueado(s){} · Enter abre (linha de IP: painel de comando) · '/' busca · 'p' {} · M volta",
+            if app.apps_paused { " · PAUSADO" } else { "" },
+            if app.apps_paused { "retoma" } else { "pausa" },
+        )
+    };
+    let block = Block::default().borders(Borders::ALL).title(titulo);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
+    // linha de busca digitável no topo (modo de busca ativo)
+    let list_area = if app.map_filtering {
+        let v = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).split(inner);
+        f.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(" › ", Style::default().fg(Color::Cyan)),
+                Span::styled(
+                    app.map_search.clone(),
+                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("█", Style::default().fg(GRAY)),
+                Span::styled(
+                    "  digite app, IP, domínio, país ou serviço",
+                    Style::default().fg(GRAY),
+                ),
+            ])),
+            v[0],
+        );
+        v[1]
+    } else {
+        inner
+    };
+
+    let list = List::new(items).highlight_symbol("\u{25b6} ");
+    let mut st = ListState::default().with_selected(Some(sel));
+    f.render_stateful_widget(list, list_area, &mut st);
 }
 
 fn draw_dns(f: &mut Frame, app: &mut App, area: Rect) {
@@ -888,12 +1072,16 @@ fn draw_popup(f: &mut Frame, app: &mut App) {
     let full = f.area();
     let is_big = matches!(app.popup, Some(Popup::Help) | Some(Popup::Glossary));
     let is_msg = matches!(app.popup, Some(Popup::Msg(_)));
+    let is_ipinfo = matches!(app.popup, Some(Popup::IpInfo { .. }));
     let is_list = matches!(app.popup, Some(Popup::Profiles) | Some(Popup::Exceptions));
     let (w, h) = if is_big {
         (76, full.height.saturating_sub(4).min(42))
     } else if is_msg {
         // laudos whois são longos: popup alto e ROLÁVEL (j/k/PgUp/PgDn)
         (70, full.height.saturating_sub(4).min(30).max(10))
+    } else if is_ipinfo {
+        // painel do IP: informações + barra de diálogo de comando
+        (70, full.height.saturating_sub(4).min(22).max(12))
     } else if is_list {
         (58, full.height.saturating_sub(6).min(18).max(8))
     } else {
@@ -977,6 +1165,49 @@ fn draw_popup(f: &mut Frame, app: &mut App) {
                 Paragraph::new(lines)
                     .wrap(Wrap { trim: false })
                     .block(Block::default().borders(Borders::ALL).title("Confirmar").border_style(Style::default().fg(Color::Red))),
+                area,
+            );
+        }
+        Popup::IpInfo { text, ip, cmd, .. } => {
+            // clones logo no início: solta o borrow de app para poder rolar o popup
+            let text = text.clone();
+            let ip = ip.clone();
+            let cmd = cmd.clone();
+            let mut lines: Vec<Line> = text.lines().map(|l| Line::from(l.to_string())).collect();
+            lines.push(Line::from(""));
+            // barra de DIALOG: o que foi digitado + a dica ao vivo do que Enter fará
+            let hint = crate::app::command_hint(&cmd);
+            let hint_style = if hint.starts_with('→') {
+                Style::default().fg(Color::Green)
+            } else if hint.is_empty() {
+                Style::default().fg(GRAY)
+            } else {
+                Style::default().fg(Color::Yellow)
+            };
+            lines.push(Line::from(vec![
+                Span::styled(" comando › ", Style::default().fg(Color::Cyan)),
+                Span::styled(cmd.clone(), Style::default().add_modifier(Modifier::BOLD)),
+                Span::styled("█", Style::default().fg(GRAY)),
+                Span::styled(format!("  {hint}"), hint_style),
+            ]));
+            lines.push(Line::from(Span::styled(
+                "bloquear · desbloquear · remover · exceção — digite e Enter executa · Esc fecha · ↑↓ rola",
+                Style::default().fg(Color::Cyan),
+            )));
+            let visivel = area.height.saturating_sub(2) as usize;
+            let total = est_rows(&lines, area.width.saturating_sub(2) as usize);
+            let max = total.saturating_sub(visivel.max(1));
+            app.popup_scroll = app.popup_scroll.min(max);
+            f.render_widget(
+                Paragraph::new(lines)
+                    .wrap(Wrap { trim: false })
+                    .scroll((app.popup_scroll as u16, 0))
+                    .block(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .title(format!("Informação — {ip}"))
+                            .border_style(Style::default().fg(Color::Cyan)),
+                    ),
                 area,
             );
         }
@@ -1276,11 +1507,14 @@ fn glossary_lines(tab: Tab) -> Vec<Line<'static>> {
             hl_text("    Exemplo: 120 estados = 120 sessões de rede ativas no momento."),
             hl_key("  Blocklist: N salvos / M ativos"),
             hl_text("    salvos = entradas no arquivo blocklist.json (sobrevivem a reboot)."),
-            hl_text("    ativos = quantas estão na tabela PF neste instante (bloqueando de fato)."),
+            hl_text("    ativos = quantas estão na tabela do anchor <pfpanel_block> neste"),
+            hl_text("    instante (bloqueando de fato — é a tabela que as regras leem)."),
             hl_text("    Se salvos > ativos, há pendentes: aba 2 e 'P' aplica."),
-            hl_key("  Anchor: instalado / não instalado"),
-            hl_text("    instalado = as regras do pf-tui recarregam sozinhas após reboot (feito pelo"),
-            hl_text("    `sudo pf-tui --install`). não instalado = bloqueios só valem com a TUI aberta."),
+            hl_key("  Anchor: ativo nas regras / não instalado"),
+            hl_text("    ativo = o pf.conf carrega E chama `anchor \"pf.panel\"` — as regras"),
+            hl_text("    são avaliadas (confirmado com pfctl -s rules, em tempo real)."),
+            hl_text("    não instalado = regras ausentes, carregadas sem chamada ou sem"),
+            hl_text("    root para verificar (abra com `sudo pf-tui` e rode --install)."),
             hl_key("  Boot: automático / PARCIAL / ausente"),
             hl_text("    automático = existe um daemon que, ao ligar o Mac, ATIVA o PF e aplica a"),
             hl_text("    blocklist inteira sem abrir a TUI (tecla 'I' instala). PARCIAL = as regras"),
@@ -1358,6 +1592,20 @@ fn glossary_lines(tab: Tab) -> Vec<Line<'static>> {
             hl_text("  Dica: '/' filtra enquanto digita; Enter mostra detalhes com PTR e país."),
         ],
         Tab::Apps => vec![
+            hl_section("MAPA DE CONEXÕES ('M')"),
+            hl_text("  Visão estilo Little Snitch: árvore App › domínio › IP com barras de atividade."),
+            hl_text("  A árvore vem toda FECHADA: cada app é uma linha-resumo (conexões, destinos,"),
+            hl_text("  ao vivo, países e caminho do executável). Enter abre o app; Enter num domínio"),
+            hl_text("  abre/fecha os IPs; ← recolhe e → abre. 'A' expande tudo, 'a' recolhe tudo."),
+            hl_text("  Busca: '/' filtra em tempo real por app, IP, domínio, país ou serviço — a"),
+            hl_text("  árvore abre inteira durante a busca e o pai de cada resultado é mantido."),
+            hl_text("  Agrega o histórico (sobrevive a conexões fechadas) com as conexões de agora."),
+            hl_text("  ● ao vivo = o app está falando com esse destino NESTE momento. No IP aberto"),
+            hl_text("  você vê IP + nome (PTR) + serviço da porta + país + última vez em UMA linha."),
+            hl_text("  'x' no IP selecionado alterna permitir (whitelist) / desbloquear."),
+            hl_text("  Limites: contagem é por conexão observada (não por pacote); agrupamento por"),
+            hl_text("  domínio depende de PTR — IP sem registro reverso cai em \"(sem nome)\"."),
+            Line::from(""),
             hl_section("O QUE ESTA ABA MOSTRA"),
             hl_text("  Quem está conectando aonde: cada linha é uma conexão de um app seu para um"),
             hl_text("  destino na internet (replica o Wiretap via `lsof -i`, atualiza a cada 5s)."),
@@ -1386,25 +1634,48 @@ fn glossary_lines(tab: Tab) -> Vec<Line<'static>> {
             hl_text("    Nome publicado no DNS para aquele IP (ex.: 8.8.8.8 → dns.google). Resolvido"),
             hl_text("    automaticamente em segundo plano. \"sem PTR\" = o dono não publicou nome —"),
             hl_text("    comum em CDN/VPS e NÃO é erro. 'd' resolve de novo com popup explicativo."),
-            hl_key("  Avaliação — heurística, NÃO é antivírus (exemplos)"),
+            hl_key("  Avaliação — primeiro o que VOCÊ decidiu, depois a heurística"),
+            hl_text("    bloqueado = IP está na tabela do PF AGORA (você apertou 'b'): a linha"),
+            hl_text("                fica VERMELHA e o título conta quantas há. Conexões NOVAS caem;"),
+            hl_text("                as já abertas seguem até morrer — 'k' as derruba na hora."),
+            hl_text("    pendente  = salvo na blocklist, mas NÃO aplicado ainda (TUI sem root? 'P' na aba 2)."),
+            hl_text("    exceção   = whitelist: nunca bloqueado (também marca W na última coluna)."),
+            hl_text("    CIDR vale para tudo: 8.8.8.0/24 na lista já marca a conexão para 8.8.8.8."),
+            hl_text("    ... e o resto é heurística de porta (NÃO é antivírus):"),
             hl_text("    sistema  = daemon Apple conhecido. Ex.: apsd, cloudd, mDNSResponder."),
             hl_text("    local    = destino na sua máquina/rede. Bloquear pode quebrar a LAN."),
             hl_text("    normal   = porta de praxe: 443/80 (web), 53 (dns), 5223 (push), 123 (ntp)."),
             hl_text("    atenção  = porta incomum. Ex.: firefox → 1.2.3.4:9999. Inspecione com Enter."),
             hl_key("  W"),
             hl_text("    Marca \"W\" magenta = esse IP é EXCEÇÃO (whitelist): nunca será bloqueado."),
+            hl_key("  'p' — pausa o AO VIVO"),
+            hl_text("    Congela a lista e o mapa: nada se atualiza nem reordena enquanto você"),
+            hl_text("    seleciona a linha pra agir. 'p' de novo retoma; 'r' atualiza na força."),
+            hl_key("  'd'/Enter — PAINEL do IP com diálogo de comando"),
+            hl_text("    Abre as informações completas (PTR, país, serviço, situação de bloqueio) e"),
+            hl_text("    embaixo uma barra onde você DIGITA a ação e Enter executa — sem decorar tecla:"),
+            hl_text("      bloquear     salva na blocklist E aplica ao PF agora (novo 'b')"),
+            hl_text("      desbloquear  tira SÓ da tabela (continua salvo; 'remover' apaga de vez)"),
+            hl_text("      remover      apaga da blocklist E desbloqueia — não sobra nada"),
+            hl_text("      exceção      nunca mais bloqueado (whitelist pfpanel_allow)"),
+            hl_text("    Acento é opcional (\"excecao\" funciona) e prefixo basta: \"des\" + Enter"),
+            hl_text("    já é \"desbloquear\". A dica ao vivo mostra o que Enter vai executar."),
+            hl_key("  Teclas diretas"),
+            hl_text("    'b' bloqueia o IP · 'B' todos os IPs do app · 'W' o app MENOS este IP ·"),
+            hl_text("    'k' derruba as conexões ativas · 'w' laudo whois · no mapa (M): 'u' desbloqueia,"),
+            hl_text("    'D' remove de vez, Enter na linha de IP abre o painel de comando."),
             Line::from(""),
             hl_section("COMO USAR (exemplo prático)"),
             hl_text("  1. Viu \"chrome → 1.2.3.4:8080\" com avaliação atenção e país estranho?"),
-            hl_text("  2. 'd' → descobre o nome/domínio do IP (ex.: 1.2.3.4 → servidor-do-app.com)."),
-            hl_text("  3. Enter → detalhes completos (PID, serviço, país, PTR, avaliação)."),
-            hl_text("  4. 'b' bloqueia só o IP · 'B' bloqueia todos os IPs do app."),
-            hl_text("     'W' bloqueia o app inteiro EXCETO o IP selecionado (CDN/telemetria!)."),
-            hl_text("     'k' derruba as conexões JÁ abertas (o 'b' só vale para as novas)."),
-            hl_text("  5. A entrada aparece na aba 2 com origem app:chrome, status ativo."),
-            hl_text("  Para desfazer: aba 2 → 'u' ou 'd' na linha correspondente."),
+            hl_text("  2. 'p' pausa o ao vivo (a linha para de fugir da seleção)."),
+            hl_text("  3. 'd' abre o painel do IP: PTR, país, serviço e a barra de comando."),
+            hl_text("  4. Digite \"bloquear\" e Enter — a linha da conexão aqui vira \"bloqueado\""),
+            hl_text("     (vermelha) e o título conta quantas há."),
+            hl_text("  5. Deu errado? 'd' de novo → \"remover\" + Enter apaga tudo. Ou \"desbloquear\""),
+            hl_text("     para só tirar da tabela e manter salvo pra depois."),
+            hl_text("  No mapa (M): 'u' desbloqueia, 'D' remove de vez, Enter na linha de IP abre o painel."),
             Line::from(""),
-            hl_key("  Teclas: b · B · W · k (derrubar) · d · Enter · g (países) · j/↓ baixo · ↑/h cima"),
+            hl_key("  Teclas: p (pausa) · b · B · W · k (derrubar) · d/Enter (painel de comando) · g (países) · j/↓ baixo · ↑/h cima"),
         ],
         Tab::Dns => vec![
             hl_section("O QUE ESTA ABA FAZ"),

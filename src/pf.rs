@@ -9,6 +9,10 @@ pub const TABLE: &str = "pfpanel_block";
 /// Tabela de exceções (whitelist): IPs aqui NUNCA são bloqueados — o anchor
 /// tem regras `pass quick` para ela ANTES dos `block quick`.
 pub const ALLOW: &str = "pfpanel_allow";
+/// Nome do anchor PF do pf-tui. TODA operação de tabela (add/delete/show/flush)
+/// usa `-a pf.panel`: sem isso os IPs caem na tabela GLOBAL do ruleset
+/// principal, que nenhuma regra nossa lê — e o bloqueio não valia nada.
+pub const ANCHOR: &str = "pf.panel";
 
 pub struct PfInfo {
     pub enabled: bool,
@@ -76,9 +80,9 @@ fn parse_info(out: &str) -> PfInfo {
     info
 }
 
-/// Membros atuais da tabela <pfpanel_block>.
+/// Membros atuais da tabela <pfpanel_block> DO ANCHOR (é ela que as regras leem).
 pub fn table_members() -> Result<HashSet<String>> {
-    let out = util::run("pfctl", &["-t", TABLE, "-T", "show"])?;
+    let out = util::run("pfctl", &["-a", ANCHOR, "-t", TABLE, "-T", "show"])?;
     Ok(out
         .lines()
         .map(|l| l.trim().to_string())
@@ -86,9 +90,14 @@ pub fn table_members() -> Result<HashSet<String>> {
         .collect())
 }
 
-/// Adiciona um endereço à tabela (cria a tabela se necessário).
+/// Adiciona um endereço à tabela do anchor (cria a tabela se necessário).
+/// Faixas reservadas (LAN/loopback/multicast) são RECUSADAS: bloqueá-las
+/// derruba o roteador, o DNS e a rede do próprio usuário.
 pub fn table_add(addr: &str) -> Result<String> {
-    match util::run("pfctl", &["-t", TABLE, "-T", "add", addr]) {
+    if util::is_reserved(addr) {
+        anyhow::bail!("faixa reservada (LAN/loopback/multicast), não bloqueada: {addr}");
+    }
+    match util::run("pfctl", &["-a", ANCHOR, "-t", TABLE, "-T", "add", addr]) {
         Ok(out) => Ok(out),
         Err(e) => {
             let s = e.to_string();
@@ -101,9 +110,9 @@ pub fn table_add(addr: &str) -> Result<String> {
     }
 }
 
-/// Remove um endereço da tabela.
+/// Remove um endereço da tabela do anchor.
 pub fn table_delete(addr: &str) -> Result<String> {
-    match util::run("pfctl", &["-t", TABLE, "-T", "delete", addr]) {
+    match util::run("pfctl", &["-a", ANCHOR, "-t", TABLE, "-T", "delete", addr]) {
         Ok(out) => Ok(out),
         Err(e) => {
             let s = e.to_string();
@@ -116,9 +125,9 @@ pub fn table_delete(addr: &str) -> Result<String> {
     }
 }
 
-/// Esvazia a tabela (não remove o `persist` nem o arquivo salvo).
+/// Esvazia a tabela do anchor (não remove o `persist` nem o arquivo salvo).
 pub fn flush_table() -> Result<String> {
-    util::run("pfctl", &["-t", TABLE, "-T", "flush"])
+    util::run("pfctl", &["-a", ANCHOR, "-t", TABLE, "-T", "flush"])
 }
 
 /// Liga/desliga o PF inteiro (pfctl -e / -d).
@@ -144,9 +153,9 @@ pub fn kill_states(ip: &str) -> Result<String> {
     util::run("pfctl", &["-k", ip])
 }
 
-/// Membros atuais da tabela de exceções <pfpanel_allow>.
+/// Membros atuais da tabela de exceções <pfpanel_allow> (do anchor).
 pub fn allow_members() -> Result<HashSet<String>> {
-    let out = util::run("pfctl", &["-t", ALLOW, "-T", "show"])?;
+    let out = util::run("pfctl", &["-a", ANCHOR, "-t", ALLOW, "-T", "show"])?;
     Ok(out
         .lines()
         .map(|l| l.trim().to_string())
@@ -157,7 +166,7 @@ pub fn allow_members() -> Result<HashSet<String>> {
 /// Adiciona um IP à tabela de exceções (vence os block por causa das regras
 /// `pass quick` que vêm antes no anchor).
 pub fn allow_add(addr: &str) -> Result<String> {
-    match util::run("pfctl", &["-t", ALLOW, "-T", "add", addr]) {
+    match util::run("pfctl", &["-a", ANCHOR, "-t", ALLOW, "-T", "add", addr]) {
         Ok(out) => Ok(out),
         Err(e) => {
             let s = e.to_string();
@@ -172,7 +181,7 @@ pub fn allow_add(addr: &str) -> Result<String> {
 
 /// Remove um IP da tabela de exceções.
 pub fn allow_delete(addr: &str) -> Result<String> {
-    match util::run("pfctl", &["-t", ALLOW, "-T", "delete", addr]) {
+    match util::run("pfctl", &["-a", ANCHOR, "-t", ALLOW, "-T", "delete", addr]) {
         Ok(out) => Ok(out),
         Err(e) => {
             let s = e.to_string();
@@ -191,11 +200,14 @@ pub fn rules() -> Result<Vec<String>> {
     Ok(out.lines().map(|l| l.to_string()).collect())
 }
 
-/// Verifica se o anchor do pf-tui está instalado (arquivo + linha no pf.conf).
+/// Verifica se o anchor está instalado E ATIVO: o arquivo existe E
+/// `pfctl -s rules` mostra a chamada `anchor "pf.panel"` — sem a linha
+/// `anchor "pf.panel"` no pf.conf, as regras são carregadas mas NUNCA
+/// avaliadas (o caso "bloqueio ativo na tela, zero efeito na rede").
+/// Sem root, `pfctl -sr` falha e devolvemos false: a tela mostra a verdade.
 pub fn anchor_installed() -> bool {
-    let file_ok = std::path::Path::new(crate::install::ANCHOR_PATH).exists();
-    let conf_ok = std::fs::read_to_string(crate::install::PF_CONF)
-        .map(|s| s.contains("pf.panel"))
-        .unwrap_or(false);
-    file_ok && conf_ok
+    std::path::Path::new(crate::install::ANCHOR_PATH).exists()
+        && rules()
+            .map(|r| r.iter().any(|l| l.trim().starts_with("anchor \"pf.panel\"")))
+            .unwrap_or(false)
 }

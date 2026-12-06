@@ -1,404 +1,471 @@
-# pf-tui — painel TUI para administrar o PF do macOS
+# pf-tui — a terminal UI panel for the macOS PF firewall
 
-**Languages / Idiomas / Sprachen:** [🇺🇸 English](README.md) · 🇧🇷 **Português** · [🇩🇪 Deutsch](README.de.md)
+**Languages / Idiomas / Sprachen:** 🇺🇸 **English** · [🇧🇷 Português](README.pt-BR.md) · [🇩🇪 Deutsch](README.de.md)
 
-`pf-tui` é uma interface gráfica **dentro do terminal** (TUI, feita em Rust com
-[ratatui](https://ratatui.rs)) para administrar o firewall **PF** do macOS de
-forma visual: você vê o que está bloqueado, se o bloqueio está ativo na tabela,
-se é IP ou rede, de qual app/domínio veio — tudo em uma tela só, com busca,
-filtro e confirmação para operações destrutivas.
+`pf-tui` is a Rust terminal user interface (TUI, built with [ratatui](https://ratatui.rs))
+for managing the macOS **PF** firewall visually, inside the terminal. Instead of
+memorizing `pfctl` incantations, you see everything on one screen: what is
+blocked, whether the block is live in the PF table, whether it targets an IP or
+a whole network, which app and domain the connection came from — with search,
+filters, context-aware help and confirmation dialogs before anything destructive.
 
-## Destaques
+## Highlights
 
-- **Blocklist persistente** na tabela PF `<pfpanel_block>` via `pfctl`, com
-  origem de cada entrada (manual, domínio, app), data e **status em tempo
-  real** (ativo na tabela / pendente);
-- **Persistência no boot**: um LaunchDaemon instalado pelo `--install` (ou pela
-  tecla `I`) ativa o firewall e aplica a **blocklist inteira automaticamente
-  quando o Mac liga** — os bloqueios sobrevivem ao reboot sem passos manuais
-  e sem scripts externos;
-- **Instalador de anchor** (`pf-tui --install`) que cria
-  `/etc/pf.anchors/pf.panel`, insere no `/etc/pf.conf` (com backup) e recarrega
-  o PF — os bloqueios sobrevivem a reinicializações;
-- **Aba Apps** (monitor estilo Wiretap): todas as conexões remotas agrupadas
-  por processo via `lsof`, com IP de destino, nome do serviço, estado,
-  DNS reverso, **país** (geolocalização offline) e avaliação de segurança.
-  Bloqueia um IP (`b`), um app inteiro (`B`) ou tudo *exceto* um domínio (`W`);
-- **Corte instantâneo**: `k` derruba as conexões *estabelecidas* do IP
-  selecionado agora mesmo (`pfctl -k`) — regras do PF só impedem sessões
-  *novas*;
-- **Laudo completo estilo whois do IP** (`w`): DNS, dono do registro
-  (WHOIS/RDAP), faixa de rede, país, contato de abuso e contexto local — veja
-  [O laudo `w` (estilo whois)](#4-dns--o-laudo-w-estilo-whois);
-- **Aba Logs ao vivo**: bloqueios reais do PF de `/var/log/pflog`, sparkline
-  vermelha de bloqueios por janela de tempo e **histórico persistente por
-  app** com exportação CSV;
-- **Whitelist** (`<pfpanel_allow>`): endereços que *nunca* são bloqueados — as
-  regras `pass` vêm antes dos `block` no anchor;
-- **Perfis** (`o`): salva/carrega blocklists inteiras como conjuntos "Casa /
-  Trabalho / Viagem";
-- **Atualizador de blocklist pública** (`U`): baixa o FireHOL `level1` (IPs
-  maliciosos conhecidos) com **preview de diferença** — nada é aplicado sem a
-  sua confirmação;
-- **Snapshot / restaurar** (`S`/`R`): backup e rollback completos da
-  configuração inteira do PF + pf-tui;
-- **Teste de vazamento DNS** (`L`): mostra os resolvedores configurados no
-  sistema e quem está falando na porta 53 agora;
-- **Alertas de primeira conexão**: na primeira vez que um app fala com um IP
-  que nunca contatou antes, o pf-tui marca (e pode mandar notificação do
-  macOS);
-- **Tudo explicado dentro do app**: `?`/F1 abre o help completo, `i`/F2 abre o
-  glossário da aba atual, e a barra de descrição embaixo das abas diz o que a
-  aba faz e quais teclas importam.
+- **Persistent blocklist** stored in the PF table `<pfpanel_block>` via `pfctl`,
+  with per-entry origin (manual, domain, app), date and **live status**
+  (active in table / pending).
+- **Boot persistence**: a LaunchDaemon installed by `--install` (or the `I` key)
+  enables the firewall and applies the **entire blocklist automatically when
+  the Mac starts** — blocks survive reboots with no manual steps and no
+  external scripts.
+- **Anchor installer** (`pf-tui --install`) that creates
+  `/etc/pf.anchors/pf.panel`, wires it into `/etc/pf.conf` (with backup) and
+  reloads PF — your blocks survive reboots.
+- **Apps tab** (Wiretap-style monitor): every remote connection grouped by
+  process via `lsof`, with remote IP, service name, connection state, reverse
+  DNS, **country** (offline geo-IP) and a safety rating. Block an IP (`b`),
+  block an entire app (`B`), or block everything *except* one domain (`W`).
+- **Connections map** (`M` in the Apps tab): a Little Snitch-style tree —
+  **App › domain › IP** — that opens **fully collapsed** (one summary line per
+  app; `Enter` opens it) with activity bars, per-IP status (`✕ blocked` /
+  `✓ allowed`), a live marker (●), allow/block toggles (`x`) and a real-time
+  **`/` search**. It merges the live snapshot with the persistent history, so
+  "what has this app been talking to?" survives closed connections and reboots.
+- **Instant cut**: `k` kills the *established* connections of the selected IP
+  right now (`pfctl -k`) — PF rules only stop *new* sessions.
+- **Full whois-style IP report** (`w`): DNS, registry owner (WHOIS/RDAP),
+  network range, country, abuse contact and local context — see
+  [The `w` IP report](#the-w-ip-report-whois-style).
+- **Live Logs tab**: real PF block events from `/var/log/pflog`, a red
+  sparkline of blocks per time window, and a **persistent per-app history**
+  with CSV export.
+- **Whitelist** (`<pfpanel_allow>`): addresses that are *never* blocked —
+  the `pass` rules come before the `block` rules in the anchor.
+- **Profiles** (`o`): save/load whole blocklists as "Home / Work / Travel" sets.
+- **Public blocklist updater** (`U`): downloads FireHOL `level1` (known
+  malicious IPs) with a **preview diff** — nothing is applied until you confirm.
+- **Snapshot / restore** (`S`/`R`): full backup and rollback of the entire
+  PF + pf-tui configuration.
+- **DNS leak test** (`L`): shows the resolvers configured on your system and
+  who is actually talking on port 53 right now.
+- **First-connection alerts**: the first time an app talks to an IP it has
+  never contacted before, pf-tui flags it (and can send a macOS notification).
+- **Everything explained in-app**: `?`/F1 opens the full help, `i`/F2 opens a
+  per-tab glossary, and a description bar under the tabs tells you what the
+  current tab does and which keys matter.
 
-## Por que PF + LuLu + Wiretap se complementam
+## Why PF + LuLu + Wiretap complement each other
 
-| Camada | Ferramenta | O que bloqueia |
+| Layer | Tool | What it blocks |
 |---|---|---|
-| Pacotes (rede) | **PF / pf-tui** | IPs, redes (CIDR), portas — para todo o sistema |
-| Socket (aplicação) | **LuLu** | Apps específicos fazendo conexão de saída |
-| Observação por processo | **Wiretap / aba Apps do pf-tui** | Mostra qual app conecta a qual IP |
+| Packets (network) | **PF / pf-tui** | IPs, networks (CIDR), ports — system-wide |
+| Socket (application) | **LuLu** | Specific apps making outbound connections |
+| Per-process observation | **Wiretap / pf-tui Apps tab** | Shows which app connects to which IP |
 
-O LuLu **não oferece CLI oficial**, então não é possível (de forma suportada)
-escrever regras nele por script. O pf-tui faz a ponte prática: você monitora
-as conexões por app (como o Wiretap faz), identifica um destino suspeito e
-bloqueia aquele **IP** no PF com uma tecla — o bloqueio vale para todos os
-apps da máquina.
+LuLu has **no official CLI**, so you cannot (in a supported way) script its
+rules. pf-tui bridges the practical gap: you monitor connections per app
+(like Wiretap does), spot a suspicious destination and block that **IP** in PF
+with one keypress — the block applies to every app on the machine.
 
-## Requisitos
+## Requirements
 
-- macOS 13+ (Intel ou Apple Silicon). No Linux a maioria dos comandos degrada
-  sem erro, mas a ferramenta é feita para o `pfctl` do macOS;
-- Rust stable — `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`;
-- Opcionais (usados quando presentes): `whois`, `host`, `lsof`, `tcpdump`,
-  `curl`, `osascript` — todos já vêm no macOS.
+- macOS 13+ (Intel or Apple Silicon). On Linux most commands degrade
+  gracefully, but the tool is designed for macOS `pfctl`.
+- Rust stable — `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
+- Optional native tools used when present: `whois`, `host`, `lsof`, `tcpdump`,
+  `curl`, `osascript` (all ship with macOS).
 
-## Compilação
+## Building
 
 ```bash
 cargo build --release
-# binário: target/release/pf-tui
+# binary: target/release/pf-tui
 ```
 
-## Instalação (persistência dos bloqueios)
+## Installing (persistent blocks)
 
 ```bash
-sudo ./target/release/pf-tui --install        # revisa o plano e pergunta [s/N]
-sudo ./target/release/pf-tui --install -y     # aplica sem perguntar
+sudo ./target/release/pf-tui --install        # reviews the plan, asks [y/N]
+sudo ./target/release/pf-tui --install -y     # apply without asking
 ```
 
-O instalador:
+The installer:
 
-1. Cria `/etc/pf.anchors/pf.panel` com:
+1. Creates `/etc/pf.anchors/pf.panel` with:
    ```
    table <pfpanel_block> persist
    table <pfpanel_allow> persist
-   # WHITELIST — vence os block abaixo (pass antes dos block, com quick)
+   # WHITELIST — wins over the blocks below (pass before block, with quick)
    pass out log quick to <pfpanel_allow>
    pass in  log quick from <pfpanel_allow>
-   # Bloqueia saida/entrada para os IPs da tabela
+   # Blocks outbound/inbound traffic for the table IPs
    block drop out log quick from any to <pfpanel_block>
    block drop in  log quick from <pfpanel_block> to any
    ```
-   (ordem das keywords conforme a gramática do pf.conf: direção *antes* de
-   `log`); a sintaxe é validada com `pfctl -n -f` **antes** de qualquer
-   alteração no `/etc/pf.conf` — se o pfctl rejeitar, nada mais é modificado;
-2. Faz backup de `/etc/pf.conf` em `/etc/pf.conf.pf-tui.bak` (só se não
-   existir);
-3. Insere `load anchor "pf.panel" from "/etc/pf.anchors/pf.panel"` **antes**
-   do anchor `com.apple` (para os `quick` vencerem);
-4. Roda `pfctl -f /etc/pf.conf` e `pfctl -e`;
-5. Importa os endereços salvos em `/etc/pf.panel/blocklist.json` para a tabela;
-6. Instala o **daemon de boot** (LaunchDaemon, veja abaixo) para que tudo
-   acima seja reaplicado automaticamente a cada inicialização.
+   (keyword order follows the pf.conf grammar: direction *before* `log`);
+   the syntax is validated with `pfctl -n -f` **before** `/etc/pf.conf` is
+   touched — if pfctl rejects it, nothing else is modified;
+2. Backs up `/etc/pf.conf` to `/etc/pf.conf.pf-tui.bak` (only if it does not
+   already exist);
+3. Inserts `load anchor "pf.panel" from "/etc/pf.anchors/pf.panel"` **and**
+   the call `anchor "pf.panel"` before the `com.apple` anchor (so the `quick`
+   rules win). Both lines are validated with `pfctl -n -f` before the real
+   `pf.conf` is touched. Without the *call* line the rules are loaded but
+   never evaluated — fixed in v0.4.2;
+4. Runs `pfctl -f /etc/pf.conf` and `pfctl -e`;
+5. Imports the addresses saved in `/etc/pf.panel/blocklist.json` into the table;
+6. Installs the **boot daemon** (LaunchDaemon, see below) so everything above
+   is re-applied automatically at every startup.
 
-Migração: se você já tinha o anchor antigo (sem whitelist), abrir a v0.3.1+
-com `sudo` atualiza o anchor automaticamente (com validação `pfctl -n` antes
-de recarregar).
+Migration: if you previously installed the old anchor (no whitelist), running
+v0.3.1+ with `sudo` upgrades the anchor automatically (validated with
+`pfctl -n` before reloading).
 
-Desinstalação (mantém o arquivo de blocklist): `sudo pf-tui --uninstall`.
+Uninstall (keeps your blocklist file): `sudo pf-tui --uninstall`.
 
-## Persistência no boot (bloqueios que sobrevivem ao reboot)
+## Boot persistence (blocks that survive a reboot)
 
-Por padrão, o macOS esquece duas coisas toda vez que liga:
+By default, macOS forgets two things every time it starts:
 
-1. o PF volta **desativado** — o estado de ativação (`pfctl -e`) não é salvo;
-2. a tabela `<pfpanel_block>` volta **vazia** — o anchor carrega as *regras*,
-   mas nada reimporta os endereços salvos.
+1. PF comes back **disabled** — the enabled state (`pfctl -e`) is not saved;
+2. the `<pfpanel_block>` table comes back **empty** — the anchor loads the
+   *rules*, but nothing re-imports the saved addresses.
 
-O pf-tui resolve isso com um daemon de boot. `pf-tui --install` (ou a tecla
-`I` no Dashboard) grava `/Library/LaunchDaemons/br.pftui.boot.plist`, que roda
-`sudo pf-tui --boot` como root a cada inicialização:
-
-```bash
-sudo pf-tui --boot    # manual: ativa o PF + importa blocklist e whitelist em lote
-```
-
-A rotina `--boot` carrega as regras, ativa o PF e importa a **blocklist
-inteira de uma vez** (`pfctl -T add -f` — um único processo cuida de milhares
-de endereços, FireHOL incluída). Um relatório de cada boot é anexado em
-`/var/log/pf-tui-boot.log`. Se você tinha um script próprio com `pfctl -E`, o
-daemon o substitui — pode remover o script.
-
-O Dashboard mostra o estado da persistência na linha **Boot**:
-`automático (daemon)` (verde), `PARCIAL — aperte 'I'` (amarelo, as regras
-persistem mas o PF/tabela não armam no boot) ou `ausente — aperte 'I'`
-(vermelho).
-
-## Uso
+pf-tui fixes this with a boot daemon. `pf-tui --install` (or the `I` key on
+the Dashboard) writes `/Library/LaunchDaemons/br.pftui.boot.plist`, which runs
+`sudo pf-tui --boot` as root at every startup:
 
 ```bash
-sudo pf-tui                 # interface completa (pfctl exige root)
-pf-tui --store caminho.json # modo demo/sem root: edita blocklist sem aplicar
+sudo pf-tui --boot    # run manually: enable PF + bulk-import blocklist + whitelist
 ```
 
-### Teclas globais
+The `--boot` routine loads the rules, enables PF and imports the **whole
+blocklist in one shot** (`pfctl -T add -f` — a single process handles
+thousands of addresses, FireHOL included). A report of every boot is appended
+to `/var/log/pf-tui-boot.log`. If you had your own boot script with `pfctl -E`,
+the daemon replaces it — you can remove the script.
 
-| Tecla | Ação |
+The Dashboard shows the persistence state in the **Boot** line:
+`automático (daemon)` (green), `PARCIAL — aperte 'I'` (yellow, rules persist
+but PF/table don't arm at boot) or `ausente — aperte 'I'` (red).
+
+## Usage
+
+```bash
+sudo pf-tui                 # full interface (pfctl requires root)
+pf-tui --store path.json    # demo/no-root mode: edits the blocklist without applying
+```
+
+### Global keys
+
+| Key | Action |
 |---|---|
-| `Tab` / `Shift+Tab` | trocar de aba (teclas **1–7** vão direto) |
-| `?` ou `F1` | **help completo** (rolável com `j/k`, fecha com Esc) |
-| `i` ou `F2` | **glossário da aba atual**: o que cada coluna, estado e termo significa, com exemplos |
-| `m` | **pula para a aba 5 Logs** de qualquer aba |
-| `v` | **acelera o refresh automático**: 5s → 2s → 1s → 5s (Dashboard, Apps e Logs) |
-| `r` | atualizar tudo (PF, estados, regras, apps) |
-| `I` (Dashboard) | **instala o daemon de boot**: PF + blocklist automáticos ao ligar |
-| `q` (ou `Ctrl+C`) | sair |
+| `Tab` / `Shift+Tab` | switch tab (keys **1–7** jump directly) |
+| `?` or `F1` | **full help** (scrollable with `j/k`, closes with Esc) |
+| `i` or `F2` | **glossary of the current tab**: what every column, state and term means, with examples |
+| `m` | **jump to the Logs tab** from anywhere |
+| `v` | **speed up auto-refresh**: 5s → 2s → 1s → 5s (Dashboard, Apps and Logs) |
+| `r` | refresh everything (PF, states, rules, apps) |
+| `I` (Dashboard) | **install the boot daemon**: PF + blocklist automatic at startup |
+| `q` (or `Ctrl+C`) | quit |
 
-### 1 Dashboard
+### Tab 1 — Dashboard
 
-Status do PF (`pfctl -s info`), contadores, exceções e estados ativos
-(`pfctl -ss`, auto-refresh), com **dois gráficos**: o **sparkline
-"Movimentação"** (cada barra é 1 amostra dos estados ativos; barras subindo de
-repente = algo novo começou a falar na rede) e as **barras "Top apps"** (apps
-com mais conexões gravadas no histórico). Teclas: `e` liga/desliga o PF,
-`f` esvazia a tabela, **`S` cria snapshot** (backup completo),
-**`R` restaura** o snapshot mais recente, **`I` instala o daemon de boot**
-(persistência), `n` liga/desliga notificações do macOS, `m` pula para os
-Logs, `v` acelera as amostras, `j/k` navega nos estados.
+PF status (`pfctl -s info`), counters, whitelist exceptions and active states
+(`pfctl -ss`, auto-refresh), plus **two charts**: the **"Traffic" sparkline**
+(each bar is one sample of active states; bars suddenly rising = something new
+started talking on the network) and the **"Top apps" bar chart** (apps with the
+most connections recorded in the history). Keys: `e` toggles the firewall,
+`f` flushes the block table, **`S` creates a snapshot** (full backup),
+**`R` restores the latest snapshot**, **`I` installs the boot daemon**
+(persistence), `n` toggles macOS notifications, `m` jumps to Logs,
+`v` speeds up sampling, `j/k` navigates states.
 
-### 2 Blocklist
+### Tab 2 — Blocklist
 
-Tabela de entradas. Teclas: `a` adicionar (IP, CIDR ou **domínio** — resolvido
-automaticamente), `d` remover, `p` aplicar a entrada à tabela PF, `P` aplicar
-todas, `u` retirar só da tabela (mantém no arquivo), `D` re-resolver todos os
-domínios salvos, `/` filtrar, `Enter` detalhes (origem, data, tipo, PTR,
-país). Recursos extras:
+Table of entries. Keys: `a` add (IP, CIDR or **domain** — resolved
+automatically), `d` remove, `p` apply the selected entry to the PF table,
+`P` apply all, `u` remove from the table only (keeps it in the file),
+`D` re-resolve all saved domains, `/` filter, `Enter` details (origin, date,
+type, PTR, country). Extra features:
 
-- **`o` perfis** — salva a blocklist atual com um nome (`s`), aplica outro
-  perfil (`Enter`, substitui a lista com confirmação), apaga (`x`). Ideal para
-  conjuntos "Casa / Trabalho / Viagem";
-- **`U` atualizar de fonte pública** — baixa `firehol_level1` (IPs maliciosos
-  conhecidos da FireHOL) e abre um **preview**: mostra quantos IPs são novos e
-  só aplica depois de você confirmar. Desfaz-se filtrando por
-  `list:firehol_level1` e removendo;
-- **`x` exceções** — lista/gerencia a whitelist `<pfpanel_allow>`: IPs que
-  **nunca** são bloqueados (no anchor as regras `pass` vêm antes dos `block`).
+- **`o` profiles** — save the current blocklist under a name (`s`), apply
+  another profile (`Enter`, replaces the list with confirmation), delete (`x`).
+  Ideal for "Home / Work / Travel" sets;
+- **`U` update from public source** — downloads `firehol_level1` (known
+  malicious IPs from FireHOL) and opens a **preview**: shows how many IPs are
+  new and only applies them after you confirm. Undo by filtering
+  `list:firehol_level1` and removing;
+- **`x` exceptions** — manage the `<pfpanel_allow>` whitelist: addresses that
+  are **never** blocked (in the anchor the `pass` rules come before `block`).
 
-### 3 Apps (monitor estilo Wiretap)
+### Tab 3 — Apps (Wiretap-style monitor)
 
-Conexões remotas por processo, com atualização automática (`v` muda o
-intervalo: 5s/2s/1s). Colunas: App, PID, **País** (offline), Destino remoto,
-**Serviço** (443=https, 53=dns, 5353=mdns…), Estado, **Nome (PTR)**,
-Avaliação, W (marca exceção). Teclas:
+Remote connections per process, auto-refreshed (`v` changes the interval:
+5s/2s/1s). Columns: App, PID, **Country** (offline), Remote destination,
+**Service** (443=https, 53=dns, 5353=mdns…), State, **Name (PTR)**, Rating,
+W (exception marker). The **Rating column now shows YOUR decisions first**:
+after you press `b`, the line turns **"bloqueado" (blocked) in red** (and the
+panel title counts them); "pendente" = saved but not applied; "exceção" =
+whitelisted. CIDRs count too: `8.8.8.0/24` in the table marks a connection
+to `8.8.8.8`. Keys:
 
-- `b` bloqueia o IP do destino selecionado (origem: `app:NomeDoApp`);
-- `B` bloqueia **todos** os IPs de destino do app (ignora LAN);
-- **`W` bloqueia o app inteiro EXCETO o IP selecionado** — o IP escolhido vira
-  exceção (whitelist). Uso típico: bloquear telemetria de um app que usa CDN
-  mantendo o domínio do serviço;
-- **`k` derruba as conexões ATIVAS** com o IP selecionado (`pfctl -k`): o PF
-  bloqueia sessões **novas**; o `k` mata as que já estavam abertas (os dois
-  sentidos). Combine `b` + `k` para um bloqueio imediato e completo;
-- `d` descobre o **nome/domínio do IP** (consulta PTR em segundo plano e abre
-  um popup; "sem registro reverso" é explicado, não é erro);
-- **`w` abre o LAUDO WHOIS do IP** (igual ao da aba DNS, já com o IP da
-  conexão selecionada);
-- `Enter` detalhes completos (PID, serviço, país, estado, avaliação, PTR);
-- `g` recarrega a base de países; navegação: `j`/`↓` baixo, `↑`/`h` cima
-  (`k` agora é derrubar conexão).
+- `b` blocks the destination IP of the selected connection (origin tag:
+  `app:AppName`);
+- `B` blocks **all** destination IPs of the app (LAN ignored);
+- **`W` blocks the whole app EXCEPT the selected IP** — the chosen IP becomes
+  a whitelist exception. Typical use: block an app's telemetry that shares a
+  CDN with its real service;
+- **`k` kills the ACTIVE connections** of the selected IP (`pfctl -k`): PF
+  rules stop *new* sessions; `k` kills the ones already open (both
+  directions). Combine `b` + `k` for an immediate and complete block;
+- **`p` pauses the live updates** — the list freezes (nothing refreshes or
+  re-sorts) while you line up the row you want to act on; `p` resumes;
+- **`d`/`Enter` opens the IP panel with a TYPED command dialog**: all the
+  info (PTR, country, service, current block state) plus a command bar where
+  you type the action and press Enter — no letters to memorize:
+  `bloquear` (save + apply) · `desbloquear` (un-apply only, stays saved) ·
+  `remover` (delete from blocklist AND unblock) · `exceção` (never blocked
+  again). Accents optional, prefixes work (`des` + Enter);
+- **`w` opens the full WHOIS-style IP report** (same as in the DNS tab, with
+  the selected connection's IP already filled in);
+- `g` reloads the country database; navigation: `j`/`↓` down, `↑`/`h` up
+  (`k` is now the kill-connection key).
 
-**Geolocalização (coluna País)** — totalmente offline. Execute uma vez:
+**Connections map (`M`)** — press `M` and the list becomes a tree that starts
+**fully collapsed**: each app is one summary line; `Enter` opens it.
 
-```bash
-./update-geoip.sh            # usuário: grava em ~/.config/pf-panel/
-sudo ./update-geoip.sh       # root: grava em /etc/pf.panel/
+```text
+▸ Safari        14 ██████████████  14 connections · 5 destination(s) · 3 live · US,BR,DE · /Applications/Safari.app/…/Safari
+▸ mDNSResponder  6 ██████          6 connections · 2 destination(s) · 6 live
+▸ Droppy         2 ████            2 connections · 1 destination(s)
 ```
 
-Os CSVs (GeoLite2 redistribuído pelo projeto
-[ip-location-db](https://github.com/sapics/ip-location-db)) contêm ~368 mil
-faixas IPv4 + IPv6. Sem a base, a coluna mostra `—` e tudo continua
-funcionando.
+`Enter` on an app reveals its destinations (grouped by registrable domain from
+reverse DNS), and `Enter` on a domain reveals the individual IPs. Each IP row
+shows everything at once — **IP + resolved name (PTR) + port/service + country
++ last seen**, with a ● *live* marker when the app is talking to it right now:
 
-### 4 DNS e o laudo `w` (estilo whois)
+```text
+▾ Safari        14 …
+  ▾ apple.com    9 ██████  9 connections · 2 IP(s)
+      17.253.144.10 (time.apple.com)  6 ████  :443 (https) · last 10:00 · US · live
+      17.57.144.10    3 ███   :123 (ntp) · last 09:41 · US
+```
 
-Digite um domínio ou IP e `Enter`: mostra A/AAAA + PTR; `↑/↓` seleciona,
-`b` bloqueia o IP selecionado, `Esc` limpa.
+**Search: `/`** filters the whole tree in real time as you type — by app name,
+IP, domain, country code or service. While searching the tree opens fully and
+the parent App node of every hit is kept for context ("12 of 47 lines" in the
+title); `Enter` fixes the filter, `Esc` clears it and closes the search.
+`A` expands everything, `a` collapses back to one line per app, `←`/`→`
+collapse/expand the selected node. `B` and `W` still see every IP of the app
+even while it is collapsed.
 
-**`w` abre o LAUDO completo (estilo whois)** — tudo que dá para descobrir
-sobre o IP de uma vez, num popup rolável (`j/k` ou `PgUp/PgDn`):
+The tree merges the **live** snapshot (● *live*) with the **persistent
+history** (`history.jsonl`), so it keeps growing even for connections that
+already closed. Every IP row shows the decision you made: **✕ blocked** (an
+entry in the table — CIDRs count), **✓ allowed** or neutral; the map title
+counts how many are blocked. On an IP row:
 
-1. **Contexto local**: se o IP já está na sua blocklist, se está na whitelist
-   e se tem conexões ATIVAS agora (`k` derruba);
-2. **DNS do IP**: PTR (nome reverso);
-3. **País** (base offline do update-geoip.sh);
-4. **WHOIS/RDAP (dono do registro)**: Organização (`GOOGLE`, `Cloudflare`…),
-   faixa `NetRange`/`CIDR` (para bloquear a rede inteira na aba 2), país do
-   registro, **e-mail de abuso** (para DENUNCIAR o IP), datas de registro.
-   Usa o comando nativo `whois` do macOS; se ele falhar, cai para **RDAP**
-   (protocolo JSON oficial via HTTPS) — sempre há uma segunda chance;
-5. **Guia de uso**: IP privado não vai para blocklist; CIDR bloqueia rede
-   inteira; abuso é para denúncia.
+- `b`/`B`/`W`/`k`/`d`/`w` work exactly like in the list (`B`/`W` see every
+  IP of the app even while collapsed);
+- **`u` unblocks** the IP (removes it from the PF table only; stays saved in
+  the blocklist — `D` wipes it);
+- **`D` removes for good** — deletes from the blocklist AND unblocks (the
+  complete undo of a `b`);
+- **`Enter`/`d` opens the IP panel with the typed command dialog** — type
+  `bloquear`/`desbloquear`/`remover`/`exceção` and Enter runs it;
+- `x` toggles **allow (whitelist) ↔ unblock** like Little Snitch's switches;
+- **`p` pauses the live updates** (the tree freezes while you pick a line).
 
-Domínio no lugar de IP? O laudo resolve o domínio primeiro e detalha o
-primeiro IP dele. IPs privados (10.x, 192.168.x, 127.x) são avisados e não
-gastam consulta.
+Honest limits: the counters count *observed connections*, not
+packets/bytes, and domain grouping depends on reverse DNS — IPs without a PTR
+record land in "(no name)".
 
-**`L` abre o teste de vazamento DNS**: (1) resolvedores configurados no
-sistema (`scutil --dns`) — se aparecer um que você não configurou, é
-vazamento; (2) quem fala porta 53 agora; (3) nota importante: o PF bloqueia
-conexões, não consultas DNS — para bloquear a resolução, use um resolvedor com
-filtro (NextDNS/Pi-hole) em conjunto.
+**Geolocation (Country column)** — fully offline. Run once:
 
-### 5 Logs
+```bash
+./update-geoip.sh            # user: writes to ~/.config/pf-panel/
+sudo ./update-geoip.sh       # root: writes to /etc/pf.panel/
+```
 
-Três partes:
+The CSVs (GeoLite2 redistributed by the [ip-location-db](https://github.com/sapics/ip-location-db)
+project) contain ~368k IPv4 + IPv6 ranges. Without the database the column
+shows `—` and everything else keeps working.
 
-- **Sparkline vermelho (topo)**: eventos de bloqueio por janela de tempo —
-  barra subindo = o PF está derrubando pacotes agora (`v` muda a janela);
-- **Log do PF (pflog)**: os bloqueios **REAIS** que suas regras aplicaram,
-  lidos de `/var/log/pflog` via tcpdump (exige sudo + PF ativo). Mostra a
-  diferença entre "a regra existe" e "a regra atirou em alguém";
-- **Histórico por app**: tudo que a aba Apps observou, **gravado em arquivo**
-  (`history.jsonl`, últimas 5000 linhas) — responde "quem esse app acessou"
-  mesmo depois de a conexão fechar e sumir do lsof. `*` (amarelo) marca a
-  **primeira vez** de cada app→IP (alerta de primeira conexão). **`E` exporta
-  tudo para CSV** em `~/pf-tui-historico-<data>.csv`.
+### Tab 4 — DNS & the `w` IP report
 
-### 6 Regras
+Type a domain or IP and press `Enter`: shows A/AAAA + PTR; `↑/↓` selects,
+`b` blocks the selected IP, `Esc` clears.
 
-Saída de `pfctl -sr` com rolagem (`j/k`, `PgUp/PgDn`), com explicação da
-sintaxe no glossário (incluindo a whitelist).
+**`w` opens the full report (whois-style)** — everything discoverable about
+the IP at once, in a scrollable popup (`j/k` or `PgUp/PgDn`):
 
-### 7 LuLu
+1. **Local context**: whether the IP is already in your blocklist, whether it
+   is whitelisted, and whether it has ACTIVE connections right now (`k` kills);
+2. **IP DNS**: PTR (reverse name);
+3. **Country** (offline database from `update-geoip.sh`);
+4. **WHOIS/RDAP (registry owner)**: Organization (`GOOGLE`, `Cloudflare`…),
+   `NetRange`/`CIDR` (to block the whole network in tab 2), registry country,
+   **abuse e-mail** (to REPORT the IP), registration dates. Uses the native
+   macOS `whois` command; if it fails it falls back to **RDAP** (the official
+   JSON-over-HTTPS protocol) — there is always a second chance;
+5. **Usage guide**: private IPs are not blocklisted; CIDR blocks the whole
+   network; abuse contact is for reporting.
 
-Detecção do app e lista dos arquivos de regras/estado (somente leitura) +
-explicação da integração.
+A domain instead of an IP? The report resolves the domain first and details
+its first IP. Private IPs (10.x, 192.168.x, 127.x) are flagged and skip the
+lookup.
 
-### Ciclo de vida de uma entrada
+**`L` opens the DNS leak test**: (1) resolvers configured on the system
+(`scutil --dns`) — if one appears that you did not configure, that is a leak;
+(2) who is talking on port 53 right now; (3) an important note: PF blocks
+connections, not DNS queries — to filter resolution itself, pair pf-tui with a
+filtering resolver (NextDNS / Pi-hole).
 
-- Ao adicionar: salva no JSON **e** tenta aplicar na tabela imediatamente;
-- Status **ativo** = presente na tabela `<pfpanel_block>` agora;
-- Status **pendente** = salvo no arquivo mas não aplicado — `p`/`P` aplica;
-- Status **exceção** = está na whitelist `<pfpanel_allow>` (nunca bloqueado);
-- Sem o anchor instalado, a tabela é volátil. Instale o anchor para
-  persistência real.
+### Tab 5 — Logs
 
-## Modelo de segurança ("o que essa ferramenta pode fazer com meu sistema?")
+Three sections:
 
-- **Toda manipulação do PF passa pelo `pfctl`** — nenhum acesso direto ao
-  kernel, nenhum código de filtragem de pacotes próprio;
-- **Validado antes de aplicar**: qualquer mudança no `/etc/pf.conf` é antes
-  conferida com `pfctl -n -f` (dry-run). Erro de sintaxe aborta a mudança —
-  nada fica escrito pela metade;
-- **Backup primeiro**: `/etc/pf.conf` é copiado antes da primeira edição; os
-  snapshots (`S`) agrupam tabelas, regras e anchor para rollback completo
-  (`R`);
-- **Operações destrutivas sempre pedem confirmação**: remover entradas,
-  esvaziar a tabela, desligar o firewall e restaurar snapshot mostram um
-  diálogo de confirmação;
-- **Blocklists públicas têm preview**: o download do FireHOL aparece como
-  diferença (quantos IPs novos) e só entra na sua tabela após confirmação
-  explícita;
-- **Sem telemetria, sem chamadas de rede por conta própria** — exceto quando
-  você dispara explicitamente (atualização FireHOL, laudo WHOIS/RDAP, script
-  de base de países);
-- **Root só onde precisa**: sem sudo a UI continua rodando (editar blocklist
-  funciona) e as operações read-only do PF mostram o erro de permissão
-  claramente, em vez de falhar em silêncio.
+- **Red sparkline (top)**: block events per time window — a rising bar means
+  PF is dropping packets right now (`v` changes the window);
+- **PF log (pflog)**: the **REAL** blocks your rules have fired, read from
+  `/var/log/pflog` via tcpdump (needs sudo + PF enabled). Shows the difference
+  between "the rule exists" and "the rule actually shot someone down";
+- **Per-app history**: everything the Apps tab observed, **written to file**
+  (`history.jsonl`, last 5000 lines) — answers "who did this app talk to"
+  even after the connection closed and vanished from lsof. `*` (yellow) marks
+  the **first time** for each app→IP pair (first-connection alert).
+  **`E` exports everything to CSV** at `~/pf-tui-historic-<date>.csv`.
 
-## Notas técnicas
+### Tab 6 — Rules
 
-- DNS usa o comando `host` nativo do macOS; consultas rodam em thread
-  separada com canal `mpsc` — a UI nunca trava durante uma resolução;
-- O log do pflog e o stream ao vivo usam o tcpdump nativo do macOS;
-- Notificações usam `osascript` (`display notification`), apenas quando
-  ligadas;
-- A blocklist pública é baixada com `curl` em thread separada; nada é
-  aplicado sem confirmação no preview;
-- Tudo vira um binário Rust estático; o estado fica em `/etc/pf.panel/`
-  (root) ou `~/.config/pf-panel/` (modo demo).
+Output of `pfctl -sr` with scrolling (`j/k`, `PgUp/PgDn`); the syntax
+(including the whitelist) is explained in the glossary.
 
-## Limitações conhecidas
+### Tab 7 — LuLu
 
-- `pfctl -s info`/`-ss`/pflog exigem root; sem ele a ferramenta opera em modo
-  somente-blocklist;
-- A aba Apps mostra conexões com destino remoto (descarta LISTEN/UDP sem
-  endpoint remoto);
-- A integração com o LuLu é apenas leitura (sem CLI oficial do LuLu);
-- O PF não bloqueia por processo — bloquear um "app" significa bloquear os
-  IPs dele (o `W` permite manter exceções dentro disso);
-- Geolocalização é em nível de país (redistribuição GeoLite2), não de cidade.
+Detects the LuLu app and lists its rule/state files (read-only) plus an
+explanation of how the two tools divide the work.
 
-## Problemas comuns
+### Life cycle of a blocklist entry
 
-| Sintoma | O que verificar |
+- On add: saved to the JSON file **and** applied to the table immediately;
+- Status **active** = present in the `<pfpanel_block>` table right now;
+- Status **pending** = saved in the file but not applied — `p`/`P` applies;
+- Status **exception** = in the `<pfpanel_allow>` whitelist (never blocked);
+- Without the anchor installed the table is volatile. Install the anchor for
+  real persistence.
+
+## Security model ("what can this tool do to my system?")
+
+- **All PF manipulation goes through `pfctl`** — no direct kernel access, no
+  packet filter code of its own;
+- **Validated before applied**: any change to `/etc/pf.conf` is first checked
+  with `pfctl -n -f` (dry-run). A syntax error aborts the change — nothing is
+  half-written;
+- **Backups first**: `/etc/pf.conf` is backed up before the first edit;
+  snapshots (`S`) bundle tables, rules and anchor for a full rollback (`R`);
+- **Destructive operations always ask**: removing entries, flushing the
+  table, disabling the firewall and restoring a snapshot all show a
+  confirmation dialog;
+- **Public blocklists are previewed**: the FireHOL download is shown as a diff
+  (how many new IPs) and only enters your table after explicit confirmation;
+- **No telemetry, no network calls of its own** except when you explicitly
+  trigger them (FireHOL update, WHOIS/RDAP report, geo-IP download script);
+- **Root only where needed**: without sudo the UI still runs (blocklist
+  editing works) but read-only PF operations report the permission error
+  clearly instead of failing silently.
+
+## Technical notes
+
+- DNS uses the native macOS `host` command; lookups run on a separate thread
+  with an `mpsc` channel — the UI never freezes during a resolution;
+- The pflog view and the live stream use the native macOS `tcpdump`;
+- Notifications use `osascript` (`display notification`), only when enabled;
+- The public blocklist is downloaded with `curl` on a separate thread; nothing
+  is applied without preview confirmation;
+- Everything ships as a single static Rust binary; state lives in
+  `/etc/pf.panel/` (root) or `~/.config/pf-panel/` (demo mode).
+
+## Known limitations
+
+- `pfctl -s info` / `-ss` / pflog require root; without it the tool operates
+  in blocklist-only mode;
+- The Apps tab shows connections with a remote destination (LISTEN and UDP
+  without a remote endpoint are discarded);
+- LuLu integration is read-only (LuLu has no official CLI);
+- PF does not block by process — "blocking an app" means blocking its IPs
+  (`W` lets you keep exceptions inside that);
+- Geolocation is country-level (a GeoLite2 redistribution), not city-level.
+
+## Troubleshooting
+
+| Symptom | What to check |
 |---|---|
-| Uma tecla "não faz nada" | O header mostra a versão rodando (`pf-tui v0.3.3`). Confirme que o binário executado é o recém-compilado. |
-| Erros de permissão em tudo | Rode com `sudo` — o pfctl exige root. |
-| Bloqueios somem após reiniciar | Rode `sudo pf-tui --install` uma vez (instala o daemon de boot) ou aperte `I` no Dashboard; confira `/var/log/pf-tui-boot.log`. |
-| Coluna País mostra `—` | Rode `./update-geoip.sh` uma vez e aperte `g` na aba Apps. |
-| Aba Apps vazia | O lsof não achou conexões remotas; gere tráfego e aperte `r`. |
-| Aba Logs vazia | Exige sudo, PF ativo e pelo menos um evento de bloqueio logado. |
+| A key "does nothing" | The header shows the running version (`pf-tui v0.4.3`). Make sure the binary you launched is the freshly built one. |
+| Permission errors everywhere | Run with `sudo` — `pfctl` requires root. |
+| Blocks vanish after reboot | Run `sudo pf-tui --install` once (installs the boot daemon) or press `I` on the Dashboard; check `/var/log/pf-tui-boot.log`. |
+| Country column shows `—` | Run `./update-geoip.sh` once, then press `g` in the Apps tab. |
+| Apps tab is empty | `lsof` found no remote connections; try generating traffic and press `r`. |
+| Logs tab empty | Requires sudo, PF enabled and at least one logged block event. |
 
 ## Releases
 
-Todas as mudanças estão no [CHANGELOG.md](CHANGELOG.md). Resumo:
+All changes are documented in [CHANGELOG.md](CHANGELOG.md). Summary:
 
-- **v0.3.3** — persistência no boot: LaunchDaemon + `pf-tui --boot` ativam o
-  firewall e aplicam a blocklist inteira automaticamente a cada inicialização;
-  linha "Boot" no Dashboard + tecla `I` para instalar/reparar; auto-aplicar
-  ao abrir a TUI.
-- **v0.3.2** — laudo estilo WHOIS do IP (`w`): DNS + dono do registro +
-  contato de abuso + contexto local num único popup rolável; todos os popups
-  de informação rolam.
-- **v0.3.1** — layout refeito, mais espaçado; sparkline de movimentação +
-  gráfico de top apps; `m` pula para os Logs; `v` acelera o refresh
-  (5s/2s/1s); anchor atualizado com suporte à whitelist.
-- **v0.3.0** — derrubar conexões (`k`), nomes de serviço, coluna de país
-  offline, aba Logs com histórico persistente + exportação CSV,
-  snapshot/restaurar, whitelist, perfis, atualizador FireHOL com preview,
-  alertas de primeira conexão, teste de vazamento DNS.
-- **v0.2.x** — aba Apps com avaliações, DNS direto/reverso rotulado,
-  glossários por aba, help completo, avisos contextuais.
-- **v0.1.x** — versão inicial: blocklist persistente, instalador de anchor,
-  Dashboard, aba DNS, confirmações.
+- **v0.4.1** — map UX overhaul: the tree now opens **fully collapsed** (one
+  summary line per app — connections, destinations, live count, countries and
+  the executable path; `Enter` opens it), a **`/` search** filters the tree in
+  real time by app/IP/domain/country/service, and every IP row shows the full
+  live picture: IP + resolved name + port/service + country + last seen. The
+  connection details popup (`Enter` in the list) now shows the app's
+  **executable path**.
+- **v0.4.0** — connections map (`M` in the Apps tab): Little Snitch-style
+  tree App › domain › IP with activity bars, per-IP allow/block toggles and a
+  live marker, merging the live snapshot with the persistent history.
+- **v0.3.3** — boot persistence: LaunchDaemon + `pf-tui --boot` enable the
+  firewall and apply the whole blocklist automatically at every startup;
+  Dashboard "Boot" line + `I` key to install/repair; auto-apply on TUI start.
+- **v0.3.2** — WHOIS-style IP report (`w`): DNS + registry owner + abuse
+  contact + local context in one scrollable popup; all info popups scrollable.
+- **v0.3.1** — redesigned, airier layout; traffic sparkline + top-apps chart;
+  `m` jumps to Logs; `v` speeds up refresh (5s/2s/1s); anchor upgraded with
+  whitelist support.
+- **v0.3.0** — kill connections (`k`), service names, offline country column,
+  Logs tab with persistent history + CSV export, snapshot/restore, whitelist,
+  profiles, FireHOL blocklist updater with preview, first-connection alerts,
+  DNS leak test.
+- **v0.2.x** — Apps tab with ratings, DNS forward/reverse labels, per-tab
+  glossaries, full help, contextual warnings.
+- **v0.1.x** — initial release: persistent blocklist, anchor installer,
+  Dashboard, DNS tab, confirmations.
 
-## Estrutura do código
+## Code structure
 
 ```
 src/
-  main.rs      CLI (--install/--uninstall/--store) e setup do terminal
-  app.rs       estado, teclas, ações (pontos de extensão)
-  ui.rs        renderização ratatui (7 abas + popups + help/glossário)
-  pf.rs        wrappers pfctl (tabelas block/allow, kill, estados, regras)
-  blocklist.rs store JSON persistente das entradas
-  apps.rs      snapshot de conexões por processo (lsof) + serviços por porta
-  lookup.rs    DNS forward/reverso via `host` + resolvers do sistema
-  geo.rs       geolocalização offline IP→país (CSVs do update-geoip.sh)
-  whois.rs     laudo profundo WHOIS/RDAP do IP (`w`)
-  logs.rs      pflog: snapshot + stream ao vivo via tcpdump
-  history.rs   histórico JSONL, known.json (alertas), exportação CSV, config
-  profiles.rs  perfis de blocklist (profiles.json)
-  backup.rs    snapshot/restore completo (S/R do Dashboard)
-  boot.rs      persistência no boot: LaunchDaemon + --boot (ativa PF + importa tabelas)
-  lulu.rs      detecção e leitura dos arquivos do LuLu
-  install.rs   anchor v2 + pf.conf + importação + migração automática
-  util.rs      helpers (executar comandos, validar IP/CIDR)
-update-geoip.sh  baixa/atualiza a base offline de países
+  main.rs      CLI (--install/--uninstall/--store) and terminal setup
+  app.rs       state, key handling, actions (extension points)
+  ui.rs        ratatui rendering (7 tabs + popups + help/glossary)
+  pf.rs        pfctl wrappers (block/allow tables, kill, states, rules)
+  blocklist.rs persistent JSON store of entries
+  apps.rs      per-process connection snapshot (lsof) + port services
+  lookup.rs    DNS forward/reverse via `host` + system resolvers
+  geo.rs       offline IP→country geolocation (CSVs from update-geoip.sh)
+  whois.rs     WHOIS/RDAP deep IP report (`w`)
+  logs.rs      pflog: snapshot + live stream via tcpdump
+  history.rs   JSONL history, known.json (alerts), CSV export, config
+  profiles.rs  blocklist profiles (profiles.json)
+  backup.rs    full snapshot/restore (S/R on the Dashboard)
+  boot.rs      boot persistence: LaunchDaemon + --boot (enable PF + bulk import)
+  lulu.rs      LuLu detection and file reading
+  install.rs   anchor v2 + pf.conf + import + automatic migration
+  util.rs      helpers (run commands, validate IP/CIDR)
+update-geoip.sh  downloads/updates the offline country database
 ```
 
-## Licença
+## License
 
-[MIT](LICENSE) — use, estude, distribua. Fornecido como está, sem garantia de
-nenhum tipo.
+[MIT](LICENSE) — use it, study it, ship it. Provided as-is, without warranty
+of any kind.

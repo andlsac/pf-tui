@@ -59,4 +59,14 @@ impl Store {
         self.entries.retain(|e| e.addr != addr);
         self.entries.len() != before
     }
+
+    /// Remove da lista salva toda entrada em faixa reservada (0/8, 10/8,
+    /// 192.168/16, 224/3, ...). Devolve quantas saíram. Bloqueá-las derruba
+    /// a rede do próprio usuário (roteador, DNS, mDNS, AirDrop) — a firehol
+    /// level1 trouxe algumas e elas ficavam na lista para sempre.
+    pub fn remove_reserved(&mut self) -> usize {
+        let before = self.entries.len();
+        self.entries.retain(|e| !crate::util::is_reserved(&e.addr));
+        before - self.entries.len()
+    }
 }

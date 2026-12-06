@@ -27,6 +27,13 @@ Bestätigungsdialogen vor jedem destruktiven Vorgang.
   Reverse-DNS, **Land** (Offline-Geo-IP) und Sicherheitsbewertung. IP
   blockieren (`b`), ganze App blockieren (`B`) oder alles blockieren
   *außer* einer Domäne (`W`);
+- **Verbindungs-Karte** (`M` im Apps-Tab): Baum im Little-Snitch-Stil —
+  **App › Domäne › IP** — der **komplett geschlossen** startet (eine
+  Zusammenfassungszeile pro App; `Enter` öffnet), mit Aktivitätsbalken, Status
+  pro IP (`✕ blockiert` / `✓ erlaubt`), Live-Marker (●), Umschalter
+  erlauben/blockieren (`x`) und **`/`-Suche in Echtzeit**. Vereint den
+  Live-Snapshot mit dem persistenten Verlauf: „Wohin hat diese App verbunden?“
+  überlebt geschlossene Verbindungen und Neustarts;
 - **Sofort-Trennung**: `k` beendet die *bestehenden* Verbindungen der
   ausgewählten IP sofort (`pfctl -k`) – PF-Regeln verhindern nur *neue*
   Sitzungen;
@@ -108,8 +115,11 @@ Der Installer:
    angefasst;
 2. sichert `/etc/pf.conf` als `/etc/pf.conf.pf-tui.bak` (nur falls noch
    nicht vorhanden);
-3. fügt `load anchor "pf.panel" from "/etc/pf.anchors/pf.panel"` **vor** den
-   `com.apple`-Anchor ein (damit die `quick`-Regeln gewinnen);
+3. fügt `load anchor "pf.panel" from "/etc/pf.anchors/pf.panel"` **und**
+   den Aufruf `anchor "pf.panel"` vor dem `com.apple`-Anchor ein (damit die
+   `quick`-Regeln gewinnen); beide Zeilen werden vorher mit `pfctl -n -f`
+   validiert. Ohne die *Aufruf*-Zeile werden die Regeln geladen, aber nie
+   ausgewertet — behoben in v0.4.2;
 4. führt `pfctl -f /etc/pf.conf` und `pfctl -e` aus;
 5. importiert die in `/etc/pf.panel/blocklist.json` gespeicherten Adressen
    in die Tabelle;
@@ -207,7 +217,10 @@ automatisch aufgelöst), `d` entfernen, `p` Eintrag in die PF-Tabelle anwenden,
 Remote-Verbindungen pro Prozess, automatisch aktualisiert (`v` ändert das
 Intervall: 5s/2s/1s). Spalten: App, PID, **Land** (offline), Remote-Ziel,
 **Dienst** (443=https, 53=dns, 5353=mdns…), Status, **Name (PTR)**, Bewertung,
-W (Ausnahme-Marker). Tasten:
+W (Ausnahme-Marker). Die Spalte **Bewertung zeigt jetzt zuerst DEINE
+Entscheidungen**: nach `b` wird die Zeile **„bloqueado“ (blockiert) in Rot**
+(und der Titel zählt sie); „pendente“ = gespeichert, nicht angewendet;
+„exceção“ = Whitelist. CIDRs zählen ebenfalls. Tasten:
 
 - `b` blockiert die Ziel-IP der ausgewählten Verbindung (Herkunft:
   `app:AppName`);
@@ -218,14 +231,71 @@ W (Ausnahme-Marker). Tasten:
 - **`k` beendet die AKTIVEN Verbindungen** zur ausgewählten IP (`pfctl -k`):
   PF-Regeln stoppen *neue* Sitzungen; `k` killt die schon offenen (in beide
   Richtungen). Kombiniere `b` + `k` für einen sofortigen, vollständigen Block;
-- `d` findet den **Namen/die Domäne der IP** (PTR-Abfrage im Hintergrund,
-  Ergebnis in einem Popup; „kein Reverse-Eintrag" wird erklärt, ist kein
-  Fehler);
+- **`p` pausiert die Live-Ansicht** — Liste und Karte frieren ein (nichts
+  aktualisiert/umsortiert sich), solange du die Zeile zum Handeln aussuchst;
+- **`d`/`Enter` öffnet das IP-Panel mit TYPING-Dialog**: alle Infos (PTR, Land,
+  Dienst, Block-Status) plus eine Befehlszeile — Aktion eintippen und Enter:
+  `bloquear` (speichern + anwenden) · `desbloquear` (nur aus der Tabelle) ·
+  `remover` (aus der Blocklist löschen UND entsperren) · `exceção` (nie
+  wieder blockiert). Akzente optional, Präfixe genügen (`des` + Enter);
 - **`w` öffnet den WHOIS-Bericht zur IP** (wie im DNS-Tab, mit der IP der
   ausgewählten Verbindung schon eingetragen);
-- `Enter` alle Details (PID, Dienst, Land, Status, Bewertung, PTR);
 - `g` lädt die Länderdatenbank neu; Navigation: `j`/`↓` runter, `↑`/`h` hoch
   (`k` ist jetzt die Verbindung-töten-Taste).
+
+**Verbindungs-Karte (`M`)** — `M` drücken und die Liste wird ein Baum, der
+**komplett geschlossen** startet: jede App ist eine Zusammenfassungszeile;
+`Enter` öffnet sie.
+
+```text
+▸ Safari        14 ██████████████  14 Verbindungen · 5 Ziel(e) · 3 live · US,BR,DE · /Applications/Safari.app/…/Safari
+▸ mDNSResponder  6 ██████          6 Verbindungen · 2 Ziel(e) · 6 live
+▸ Droppy         2 ████            2 Verbindungen · 1 Ziel(e)
+```
+
+`Enter` auf einer App zeigt ihre Ziele (gruppiert nach der registrierbaren
+Domäne aus dem Reverse-DNS), `Enter` auf einer Domäne die einzelnen IPs. Jede
+IP-Zeile zeigt alles auf einmal — **IP + aufgelöster Name (PTR) +
+Port/Dienst + Land + zuletzt gesehen**, mit ● *live*, wenn die App gerade
+dorthin verbindet:
+
+```text
+▾ Safari        14 …
+  ▾ apple.com    9 ██████  9 Verbindungen · 2 IP(s)
+      17.253.144.10 (time.apple.com)  6 ████  :443 (https) · zuletzt 10:00 · US · live
+      17.57.144.10    3 ███   :123 (ntp) · zuletzt 09:41 · US
+```
+
+**Suche: `/`** filtert den ganzen Baum in Echtzeit beim Tippen — nach App-Name,
+IP, Domäne, Ländercode oder Dienst. Während der Suche öffnet sich der Baum
+komplett und der Eltern-App-Knoten jedes Treffers bleibt sichtbar („12 von 47
+Zeilen“ im Titel); `Enter` fixiert den Filter, `Esc` löscht ihn und schließt
+die Suche. `A` klappt alles auf, `a` zurück zu einer Zeile pro App,
+`←`/`→` klappen den gewählten Knoten zu/auf. `B` und `W` sehen weiterhin alle
+IPs der App, auch wenn sie geschlossen ist.
+
+Der Baum vereint den **Live**-Snapshot (● *live*) mit dem **persistenten
+Verlauf** (`history.jsonl`) — er wächst weiter, auch für Verbindungen, die
+schon geschlossen sind. Jede IP-Zeile zeigt deine Entscheidung: **✕
+blockiert** (Eintrag in der Tabelle — CIDRs zählen), **✓ erlaubt** oder
+neutral; der Karten-Titel zählt die blockierten. Auf einer IP-Zeile:
+
+- `b`/`B`/`W`/`k`/`d`/`w` funktionieren wie in der Liste (`B`/`W` sehen
+  alle IPs der App, auch wenn sie geschlossen ist);
+- **`u` entsperrt** die IP (nur aus der PF-Tabelle; bleibt in der Blocklist
+  gespeichert — `D` wischt sie weg);
+- **`D` endgültig entfernen** — löscht aus der Blocklist UND entsperrt (das
+  vollständige Undo eines `b`);
+- **`Enter`/`d` öffnet das IP-Panel mit dem Tipp-Dialog** —
+  `bloquear`/`desbloquear`/`remover`/`exceção` eintippen, Enter führt aus;
+- `x` schaltet **erlauben (Whitelist) ↔ entsperren** wie die Schalter in
+  Little Snitch;
+- **`p` pausiert die Live-Ansicht** (der Baum friert ein, solange du eine
+  Zeile wählst).
+
+Ehrliche Grenzen: die Zähler zählen *beobachtete Verbindungen*, keine
+Pakete/Bytes; und die Gruppierung nach Domäne hängt am Reverse-DNS — IPs
+ohne PTR-Eintrag landen bei „(ohne Namen)“.
 
 **Geolokalisierung (Land-Spalte)** — komplett offline. Einmal ausführen:
 
@@ -360,7 +430,7 @@ eine Erklärung der Arbeitsteilung beider Werkzeuge.
 
 | Symptom | Was prüfen |
 |---|---|
-| Eine Taste „macht nichts" | Der Header zeigt die laufende Version (`pf-tui v0.3.3`). Stelle sicher, dass die gestartete Binärdatei die frisch gebaute ist. |
+| Eine Taste „macht nichts" | Der Header zeigt die laufende Version (`pf-tui v0.4.3`). Stelle sicher, dass die gestartete Binärdatei die frisch gebaute ist. |
 | Überall Berechtigungsfehler | Mit `sudo` starten — pfctl braucht root. |
 | Blocks verschwinden nach Neustart | Einmal `sudo pf-tui --install` ausführen (installiert den Boot-Daemon) oder im Dashboard `I` drücken; prüfe `/var/log/pf-tui-boot.log`. |
 | Land-Spalte zeigt `—` | Einmal `./update-geoip.sh` ausführen, dann im Apps-Tab `g` drücken. |
@@ -371,6 +441,16 @@ eine Erklärung der Arbeitsteilung beider Werkzeuge.
 
 Alle Änderungen stehen in [CHANGELOG.md](CHANGELOG.md). Zusammenfassung:
 
+- **v0.4.1** — Karten-Überarbeitung: der Baum startet jetzt **komplett
+  geschlossen** (eine Zusammenfassungszeile pro App — Verbindungen, Ziele,
+  Live-Zahl, Länder und Pfad der Programmdatei; `Enter` öffnet), eine
+  **`/`-Suche** filtert den Baum in Echtzeit nach App/IP/Domäne/Land/Dienst,
+  und jede IP-Zeile zeigt alles: IP + aufgelöster Name + Port/Dienst + Land +
+  zuletzt gesehen. Der Detail-Popup (`Enter` in der Liste) zeigt jetzt den
+  **Pfad der Programmdatei**.
+- **v0.4.0** — Verbindungs-Karte (`M` im Apps-Tab): Baum im Little-Snitch-Stil
+  App › Domäne › IP mit Aktivitätsbalken, Erlauben-/Blockier-Umschalter pro IP
+  und Live-Marker; vereint Live-Snapshot und persistenten Verlauf.
 - **v0.3.3** — Persistenz beim Start: LaunchDaemon + `pf-tui --boot` aktivieren
   die Firewall und wenden die ganze Blocklist bei jedem Start automatisch an;
   „Boot"-Zeile im Dashboard + Taste `I` zum Installieren/Reparieren;

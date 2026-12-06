@@ -57,8 +57,11 @@ pub fn export(store: &Store) -> Result<String> {
             copied.push(name.to_string());
         }
     }
-    // tabela PF atual (se acessível)
-    if let Ok(out) = util::run("pfctl", &["-t", crate::pf::TABLE, "-T", "show"]) {
+    // tabela PF atual (do anchor — a global não é nossa; se acessível)
+    if let Ok(out) = util::run(
+        "pfctl",
+        &["-a", crate::pf::ANCHOR, "-t", crate::pf::TABLE, "-T", "show"],
+    ) {
         fs::write(dir.join("tabela.txt"), out)?;
         copied.push("tabela.txt".to_string());
     }

@@ -119,22 +119,32 @@ pub fn uninstall_daemon() -> Result<()> {
 }
 
 /// Importa endereços em LOTE (rápido): um arquivo temporário com um
-/// endereço por linha + um único `pfctl -t <tabela> -T add -f arquivo`.
-/// Devolve quantos endereços foram enviados.
+/// endereço por linha + um único `pfctl -a <anchor> -t <tabela> -T add -f`.
+/// A tabela vai para o ANCHOR (é a tabela que as regras leem — a global
+/// não valia nada). Faixas reservadas (LAN/loopback/multicast) NÃO entram
+/// na blocklist (derrubariam o roteador/DNS do usuário); na whitelist são
+/// legítimas (ex.: o próprio roteador). Devolve quantos foram enviados.
 pub fn bulk_import(table: &str, addrs: &[String]) -> Result<usize> {
+    if addrs.is_empty() {
+        return Ok(0);
+    }
+    let addrs: Vec<&String> = addrs
+        .iter()
+        .filter(|a| table != pf::TABLE || !util::is_reserved(a))
+        .collect();
     if addrs.is_empty() {
         return Ok(0);
     }
     let tmp = std::env::temp_dir().join(format!("pf-tui-import-{}.txt", std::process::id()));
     {
         let mut f = std::fs::File::create(&tmp)?;
-        for a in addrs {
+        for a in &addrs {
             writeln!(f, "{a}")?;
         }
     }
     let res = util::run(
         "pfctl",
-        &["-t", table, "-T", "add", "-f", tmp.to_str().unwrap_or_default()],
+        &["-a", pf::ANCHOR, "-t", table, "-T", "add", "-f", tmp.to_str().unwrap_or_default()],
     );
     let _ = std::fs::remove_file(&tmp);
     res?;
@@ -159,6 +169,17 @@ pub fn boot_run() -> String {
             log.push(format!("[aviso] pfctl -f: {e}"));
         }
     }
+    // 1b. a verdade sobre o bloqueio: as regras só valem se o pf.conf CHAMA
+    // o anchor (`anchor "pf.panel"`). Sem isso, tudo abaixo é inócuo.
+    if pf::anchor_installed() {
+        log.push("[ok] anchor pf.panel ativo (chamado nas regras)".into());
+    } else {
+        ok = false;
+        log.push(
+            "[aviso] pf.conf NÃO chama `anchor \"pf.panel\"` — bloqueio sem efeito; rode `sudo pf-tui --install`"
+                .into(),
+        );
+    }
     // 2. ativar o PF ("already enabled" não é erro)
     match util::run("pfctl", &["-e"]) {
         Ok(m) => log.push(format!("[ok] PF ativado ({})", m.trim())),
@@ -181,11 +202,22 @@ pub fn boot_run() -> String {
         v
     };
     match bulk_import(pf::TABLE, &addrs) {
-        Ok(n) if n > 0 => log.push(format!(
-            "[ok] {n} endereço(s) importados para <{}> (de {} entradas)",
-            pf::TABLE,
-            store.entries.len()
-        )),
+        Ok(n) if n > 0 => {
+            let ignorados = store.entries.len() - n;
+            if ignorados > 0 {
+                log.push(format!(
+                    "[ok] {n} endereço(s) importados para <{}> do anchor (de {} entradas; {} faixa(s) reservada(s) ignorada(s))",
+                    pf::TABLE,
+                    store.entries.len(),
+                    ignorados
+                ));
+            } else {
+                log.push(format!(
+                    "[ok] {n} endereço(s) importados para <{}> do anchor",
+                    pf::TABLE
+                ));
+            }
+        }
         Ok(_) => log.push("[ok] blocklist vazia — nada a importar".into()),
         Err(e) => {
             ok = false;

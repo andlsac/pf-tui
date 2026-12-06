@@ -38,12 +38,11 @@ pub fn parse_line(line: &str) -> LogRow {
 }
 
 /// Leitura pontual do arquivo /var/log/pflog (últimas linhas). Root é preciso.
+/// (sem "2>/dev/null": isso era passado como ARGUMENTO ao tcpdump, que
+/// interpretava como um filtro de captura inválido e falhava sempre)
 pub fn snapshot() -> Result<Vec<LogRow>, String> {
-    let out = crate::util::run(
-        "tcpdump",
-        &["-n", "-e", "-tttt", "-q", "-r", "/var/log/pflog", "2>/dev/null"],
-    )
-    .map_err(|e| e.to_string())?;
+    let out = crate::util::run("tcpdump", &["-n", "-e", "-tttt", "-q", "-r", "/var/log/pflog"])
+        .map_err(|e| e.to_string())?;
     Ok(out.lines().rev().take(200).map(parse_line).collect())
 }
 

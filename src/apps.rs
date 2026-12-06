@@ -18,6 +18,8 @@ pub struct AppRow {
     pub name: String,
     pub pid: String,
     pub conns: Vec<Conn>,
+    /// Caminho completo do executável (via `ps -o comm=`); vazio se desconhecido.
+    pub path: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -121,6 +123,24 @@ pub fn classify(app: &str, remote: &str) -> Rating {
     }
 }
 
+/// PID → caminho completo do executável, numa única chamada de `ps`.
+/// É o "caminho" que o mapa de conexões mostra ao lado de cada app.
+pub fn proc_paths() -> HashMap<String, String> {
+    let mut m = HashMap::new();
+    if let Ok(out) = util::run("ps", &["-axo", "pid=,comm="]) {
+        for line in out.lines() {
+            let t = line.trim_start();
+            let Some(sp) = t.find(' ') else { continue };
+            let (pid, rest) = t.split_at(sp);
+            let path = rest.trim();
+            if !pid.is_empty() && pid.chars().all(|c| c.is_ascii_digit()) && !path.is_empty() {
+                m.insert(pid.to_string(), path.to_string());
+            }
+        }
+    }
+    m
+}
+
 /// Snapshot das conexões de rede por processo (somente conexões com destino remoto).
 pub fn snapshot() -> Result<Vec<AppRow>> {
     let out = match util::run("lsof", &["-n", "-P", "-i", "+c", "0", "-w"]) {
@@ -161,11 +181,14 @@ pub fn snapshot() -> Result<Vec<AppRow>> {
         }
     }
 
+    // caminho do executável de cada pid (uma chamada de `ps` só)
+    let paths = proc_paths();
     Ok(order
         .into_iter()
         .filter_map(|k| {
             let conns = map.remove(&k)?;
-            Some(AppRow { name: k.0, pid: k.1, conns })
+            let path = paths.get(&k.1).cloned().unwrap_or_default();
+            Some(AppRow { name: k.0, pid: k.1, conns, path })
         })
         .collect())
 }

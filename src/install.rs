@@ -11,6 +11,11 @@ pub const PF_CONF: &str = "/etc/pf.conf";
 pub const STORE_DIR: &str = "/etc/pf.panel";
 const BACKUP: &str = "/etc/pf.conf.pf-tui.bak";
 const ANCHOR_LINE: &str = "load anchor \"pf.panel\" from \"/etc/pf.anchors/pf.panel\"";
+/// A CHAMADA do anchor. Sem esta linha o `load anchor` carrega o arquivo
+/// (a tabela existe, o `pfctl -s rules` não mostra erro) mas NENHUM PACOTE
+/// é avaliado pelas regras — era o bug do "bloqueio ativo na tela, zero
+/// efeito na rede".
+const ANCHOR_CALL: &str = "anchor \"pf.panel\"";
 
 // NOTA 1: na gramática do pf.conf a direção (in/out) vem ANTES de `log`.
 // `block drop log out quick` é inválido; o correto é `block drop out log quick`.
@@ -62,9 +67,9 @@ fn install(yes: bool) -> Result<()> {
         "\n== Instalação do pf-tui ==\n \
          1. criar {ANCHOR_PATH} com a tabela <pfpanel_block> e regras `block drop quick`\n \
          2. backup de {PF_CONF} em {BACKUP} (se não existir)\n \
-         3. inserir `{ANCHOR_LINE}` no pf.conf, antes do anchor com.apple\n \
+         3. inserir `{ANCHOR_LINE}` E `anchor \"pf.panel\"` no pf.conf (validado com pfctl -n antes de salvar)\n \
          4. recarregar regras (pfctl -f /etc/pf.conf) e ativar o PF (pfctl -e)\n \
-         5. importar os endereços salvos em {STORE_DIR}/blocklist.json para a tabela\n \
+         5. importar os endereços salvos em {STORE_DIR}/blocklist.json para a tabela do anchor\n \
          6. instalar o daemon de boot (LaunchDaemon): ao ligar o Mac o PF\n \
             é ativado e a blocklist é aplicada automaticamente, sem TUI\n"
     );
@@ -95,32 +100,47 @@ fn install(yes: bool) -> Result<()> {
         println!("[ok] blocklist inicial em {}", store.path.display());
     }
 
-    // 3. pf.conf
-    let conf = fs::read_to_string(PF_CONF).unwrap_or_default();
-    if conf.contains("pf.panel") {
-        println!("[ok] {PF_CONF} já referencia pf.panel");
+    // 3. pf.conf: insere o `load anchor` E a chamada `anchor "pf.panel"`
+    // (uma sem a outra = regras carregadas mas nunca avaliadas). Valida a
+    // config nova com `pfctl -n -f` ANTES de sobrescrever o pf.conf.
+    let conf = fs::read_to_string(PF_CONF)?;
+    let has = |wanted: &str| conf.lines().any(|l| l.trim() == wanted);
+    if has(ANCHOR_LINE) && has(ANCHOR_CALL) {
+        println!("[ok] {PF_CONF} já carrega e chama pf.panel");
     } else {
         if !Path::new(BACKUP).exists() {
             fs::copy(PF_CONF, BACKUP)?;
             println!("[ok] backup salvo em {BACKUP}");
         }
+        let block = format!("{ANCHOR_LINE}\n{ANCHOR_CALL}\n");
         let mut out = String::new();
         let mut inserted = false;
         for line in conf.lines() {
-            if !inserted && line.trim_start().starts_with("anchor") {
-                out.push_str(ANCHOR_LINE);
-                out.push('\n');
+            let l = line.trim();
+            if l == ANCHOR_LINE || l == ANCHOR_CALL {
+                continue; // remove duplicatas antigas; reinserimos juntas
+            }
+            if !inserted && l.starts_with("anchor") {
+                out.push_str(&block);
                 inserted = true;
             }
             out.push_str(line);
             out.push('\n');
         }
         if !inserted {
-            out.push_str(ANCHOR_LINE);
-            out.push('\n');
+            out.push_str(&block);
+        }
+        let tmp = std::env::temp_dir().join(format!("pf-tui-conf-{}", std::process::id()));
+        fs::write(&tmp, &out)?;
+        if let Err(e) = util::run("pfctl", &["-n", "-f", tmp.to_str().unwrap_or_default()]) {
+            let _ = fs::remove_file(&tmp);
+            bail!(
+                "pf.conf novo foi rejeitado pelo pfctl (nada foi alterado):\n{e}\n\nConfira {PF_CONF} e tente de novo."
+            );
         }
         fs::write(PF_CONF, out)?;
-        println!("[ok] linha do anchor inserida em {PF_CONF}");
+        let _ = fs::remove_file(&tmp);
+        println!("[ok] pf.conf: load anchor + `anchor \"pf.panel\"` inseridos (sintaxe validada)");
     }
 
     // 4. recarregar + ativar
@@ -142,7 +162,11 @@ fn install(yes: bool) -> Result<()> {
             n += 1;
         }
     }
-    println!("[ok] {n} endereço(s) importado(s) para a tabela <{}>", pf::TABLE);
+    let pulados = store.entries.len() - n;
+    if pulados > 0 {
+        println!("[info] {pulados} endereço(s) ignorado(s) — faixas reservadas (LAN) nunca são bloqueadas");
+    }
+    println!("[ok] {n} endereço(s) importado(s) para <{}> do anchor {}", pf::TABLE, pf::ANCHOR);
     match util::run("pfctl", &["-s", "info"]) {
         Ok(info) => {
             let primeira = info.lines().next().unwrap_or("");

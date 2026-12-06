@@ -8,6 +8,7 @@ mod geo;
 mod history;
 mod install;
 mod logs;
+mod map;
 mod lookup;
 mod lulu;
 mod pf;
@@ -113,6 +114,8 @@ TABELA
   IPs na tabela <pfpanel_allow> NUNCA são bloqueados (whitelist, tecla W).
 
 EXTRAS
+  mapa de conexões: 'M' na aba 3 abre uma árvore App › domínio › IP com barras
+  de atividade e toggles de permitir/bloquear (estilo Little Snitch)
   boot automático: o --install instala um daemon que, ao ligar o Mac, ativa o
   PF e aplica a blocklist inteira (FireHOL incluída) — nada de apertar 'P'
   aba 5 Logs: bloqueios reais do PF (pflog) + histórico de conexões por app

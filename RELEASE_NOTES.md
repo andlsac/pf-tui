@@ -1,53 +1,62 @@
-# Release v0.3.3 — Boot persistence: firewall fully armed at startup
+# Release v0.4.3 — the list now TELLS you what you blocked (+ pause + command panel)
 
 Text prepared for the GitHub Release ("Releases → Draft a new release →
 copy this into the description").
 
-## The problem this release fixes
+## What v0.4.3 adds
 
-Users reported it exactly: after rebooting the Mac,
+**The #1 usability complaint**: you pressed `b`, the entry showed up in the
+Blocklist tab, the PF table had it — but the Apps list kept saying
+"normal" on that very connection. Fixed: after `b`, the line itself turns
+**"bloqueado" in red** (IP painted red too) and the panel title counts the
+blocked connections. "pendente" (saved, not applied) and "exceção"
+(whitelist) show as well, and CIDRs count — a connection to `8.8.8.8` with
+`8.8.8.0/24` in the table is marked blocked. Your decisions now outrank the
+port heuristic in the "Avaliação" column.
 
-- PF came back **disabled** (macOS does not remember `pfctl -e`);
-- the block table came back **empty** — even with 4655 FireHOL entries saved,
-  nothing was blocking until you opened the TUI and pressed `P`.
+**`p` — pause the live view.** The Apps list and the map keep refreshing and
+re-sorting; try to select a line to block and it walks away from you. `p`
+freezes everything (nothing refreshes, nothing re-sorts) so you can act on
+the exact line you're looking at. `p` again resumes; `r` forces a refresh.
 
-That meant a custom script with `pfctl -E` and manual work after every boot.
-Not anymore.
+**The `d`/Enter IP panel with a typed command dialog.** All the info about
+the destination (PTR, country, service, current block state) plus a command
+bar at the bottom: type the action — `bloquear`, `desbloquear`,
+`remover`, `exceção` — and press Enter. No letters to memorize; accents are
+optional (`excecao` works) and prefixes work (`des` + Enter). A live hint
+shows what Enter will execute while you type.
 
-## What v0.3.3 does
+The difference between the last two:
 
-`sudo pf-tui --install` now installs a **LaunchDaemon**
-(`/Library/LaunchDaemons/br.pftui.boot.plist`) that runs `pf-tui --boot` as
-root every time the Mac starts:
+- `desbloquear` only takes the IP out of the PF table — it stays **saved**
+  in the blocklist (a temporary lift; `P` in tab 2 re-applies);
+- `remover` deletes it from the blocklist **and** unblocks — nothing left
+  behind (the full undo of a `b`);
+- `exceção` puts it in the whitelist — never blocked again, and out of the
+  other lists (can't be both).
 
-1. reloads the rules (`pfctl -f /etc/pf.conf`);
-2. enables the firewall (`pfctl -e`);
-3. bulk-imports the **entire blocklist** (one `pfctl -T add -f` process —
-   thousands of addresses, including FireHOL) into `<pfpanel_block>`;
-4. imports the whitelist into `<pfpanel_allow>`;
-5. writes a report to `/var/log/pf-tui-boot.log`.
+**Decision keys in the map (tree)**: `u` unblocks the selected IP,
+`D` removes it for good, and `Enter` on an IP line opens the same command
+panel. Every IP row already showed ✕ bloqueado / ✓ permitido — the tree
+title now counts the blocked ones too.
 
-By the time you log in, the firewall is **active and blocking**, before any
-TUI is opened. If you had your own boot script with `pfctl -E`, the daemon
-replaces it — you can remove it.
+**Bug fix: digits 1-7 were stealing the map search.** Typing `200.1.2.3`
+into `/` switched tabs mid-word (the 2 switched to tab 2, the 3 to tab 3…).
+The 1-7 shortcut now stays silent while a text field is active.
 
-## Extras in this release
+Verified end-to-end with a fake `pfctl` + `lsof` harness: press `b` → the
+line goes red → `d` + "desbloquear" + Enter → the table loses the IP, the
+store keeps it → "remover" + Enter → store loses it too → "bloquear" →
+everything back. Unit tests: 31 passing (CIDR coverage, command matching,
+ip_state precedence). UI test: 31/31 checks passing (pyte terminal
+emulation).
 
-- **`I` on the Dashboard**: install/repair the boot daemon with one keypress
-  (confirmation dialog explains exactly what is written, where);
-- **Dashboard "Boot" line**: `automático (daemon)` / `PARCIAL — aperte 'I'` /
-  `ausente — aperte 'I'`, so the persistence state is visible at a glance;
-- **auto-apply on startup**: opening the TUI as root with pending entries
-  applies them immediately;
-- new F1 help section and F2 glossary entries explaining all of this.
+## Upgrade
 
-## Upgrade notes
+```bash
+git pull && cargo build --release
+# or download the source tarball and build as usual
+```
 
-- Run `sudo pf-tui --install -y` once after building — it re-writes the
-  anchor, imports the blocklist and installs the boot daemon.
-- No configuration changes; existing blocklist, history and profiles keep
-  working as-is.
-
-## Full history
-
-See [CHANGELOG.md](CHANGELOG.md) for every version since 0.1.0.
+Your blocklist, exceptions, profiles, history and snapshots are untouched
+(same paths as 0.4.2).
