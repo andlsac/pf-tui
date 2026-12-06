@@ -181,6 +181,8 @@ most connections recorded in the history). Keys: `e` toggles the firewall,
 (persistence), `n` toggles macOS notifications, `m` jumps to Logs,
 `v` speeds up sampling, `j/k` navigates states.
 
+<img width="4355" height="2740" alt="Screenshot_2026_12-06_12-05-23" src="https://github.com/user-attachments/assets/7e37957f-cb76-4f1d-a810-89f5cd77ec1b" />
+
 ### Tab 2 — Blocklist
 
 Table of entries. Keys: `a` add (IP, CIDR or **domain** — resolved
@@ -198,6 +200,9 @@ type, PTR, country). Extra features:
   `list:firehol_level1` and removing;
 - **`x` exceptions** — manage the `<pfpanel_allow>` whitelist: addresses that
   are **never** blocked (in the anchor the `pass` rules come before `block`).
+
+<img width="2163" height="2743" alt="Screenshot_2026_12-06_12-06-09" src="https://github.com/user-attachments/assets/5c2040d7-0cee-4c40-9ca3-9d1cdebdbc4c" />
+
 
 ### Tab 3 — Apps (Wiretap-style monitor)
 
@@ -231,6 +236,8 @@ to `8.8.8.8`. Keys:
   the selected connection's IP already filled in);
 - `g` reloads the country database; navigation: `j`/`↓` down, `↑`/`h` up
   (`k` is now the kill-connection key).
+
+<img width="2166" height="2681" alt="Screenshot_2026_12-06_12-06-32" src="https://github.com/user-attachments/assets/b5e2036b-927f-43f4-8d28-e651d82d175d" />
 
 **Connections map (`M`)** — press `M` and the list becomes a tree that starts
 **fully collapsed**: each app is one summary line; `Enter` opens it.
@@ -293,6 +300,9 @@ The CSVs (GeoLite2 redistributed by the [ip-location-db](https://github.com/sapi
 project) contain ~368k IPv4 + IPv6 ranges. Without the database the column
 shows `—` and everything else keeps working.
 
+<img width="4335" height="2693" alt="Screenshot_2026_12-06_12-07-27" src="https://github.com/user-attachments/assets/f2bc94b5-4fa4-4961-9b8b-d1b91f8449ae" />
+
+
 ### Tab 4 — DNS & the `w` IP report
 
 Type a domain or IP and press `Enter`: shows A/AAAA + PTR; `↑/↓` selects,
@@ -323,6 +333,9 @@ lookup.
 connections, not DNS queries — to filter resolution itself, pair pf-tui with a
 filtering resolver (NextDNS / Pi-hole).
 
+<img width="4367" height="2689" alt="Screenshot_2026_12-06_12-08-12" src="https://github.com/user-attachments/assets/3f67c045-2881-4f33-8224-0b2d12a19aa3" />
+
+
 ### Tab 5 — Logs
 
 Three sections:
@@ -338,10 +351,16 @@ Three sections:
   the **first time** for each app→IP pair (first-connection alert).
   **`E` exports everything to CSV** at `~/pf-tui-historic-<date>.csv`.
 
+  <img width="4338" height="2731" alt="Screenshot_2026_12-06_12-08-39" src="https://github.com/user-attachments/assets/c206359e-594e-4fb5-aaf1-eeb2d293c432" />
+
+
 ### Tab 6 — Rules
 
 Output of `pfctl -sr` with scrolling (`j/k`, `PgUp/PgDn`); the syntax
 (including the whitelist) is explained in the glossary.
+
+<img width="2153" height="2689" alt="Screenshot_2026_12-06_12-09-03" src="https://github.com/user-attachments/assets/bd0b8739-bb98-4088-8016-31c61565e21e" />
+
 
 ### Tab 7 — LuLu
 
